@@ -1,0 +1,1237 @@
+//! What pcpilot can do: the action whitelist, prefs, grammar, scheduling, execution and saved state.
+//! `execute()` is the only code that starts a process or changes the PC.
+use crate::text;
+use chrono::{Duration, Local, NaiveDateTime, NaiveTime, Timelike};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::{fs, io};
+
+// ---------- paths and small helpers ----------
+
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("PCPILOT_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("pcpilot"))
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
+}
+
+pub fn dry_run() -> bool {
+    std::env::var("PCPILOT_DRY_RUN").is_ok_and(|v| v == "1")
+}
+
+/// Technical detail goes here (stderr and a log file), never to the screen.
+pub fn log(line: &str) {
+    eprintln!("{line}");
+    use io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(data_dir().join("pcpilot.log")) {
+        let _ = writeln!(f, "{} {line}", Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
+pub fn now() -> NaiveDateTime {
+    Local::now().naive_local().with_nanosecond(0).unwrap_or_default()
+}
+
+/// Runs a program without a shell, a console window or model text on a command line.
+fn run(exe: &str, args: &[&str]) -> Result<(), String> {
+    if dry_run() {
+        log(&format!("DRY RUN: {exe} {}", args.join(" ")));
+        return Ok(());
+    }
+    let out = Command::new(exe)
+        .args(args)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_err(|e| e.to_string())?;
+    // explorer.exe reports exit code 1 even when it did what it was asked
+    if out.status.success() || exe == "explorer.exe" {
+        Ok(())
+    } else {
+        Err(format!("{} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string())
+    }
+}
+
+// ---------- the actions ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct When {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_minutes: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    Disk,
+    Memory,
+    Battery,
+    BootTime,
+    TopMemory,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    Shutdown { #[serde(flatten)] when: When },
+    Restart { #[serde(flatten)] when: When },
+    Sleep { #[serde(flatten)] when: When },
+    LaunchApp { app: String, #[serde(flatten)] when: When },
+    OpenUrl { url: String, #[serde(flatten)] when: When },
+    SetVolume { level: u8, #[serde(flatten)] when: When },
+    SystemInfo {
+        what: What,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drive: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<u32>,
+    },
+    Cancel,
+    #[serde(rename = "none")]
+    Nothing { #[serde(default)] say: String },
+}
+
+impl Action {
+    fn when(&self) -> Option<&When> {
+        match self {
+            Action::Shutdown { when } | Action::Restart { when } | Action::Sleep { when } => Some(when),
+            Action::LaunchApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
+            _ => None,
+        }
+    }
+}
+
+/// An action with its resolved time. This is what a confirm card or a pending item holds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Job {
+    pub action: Action,
+    pub fire_at: Option<NaiveDateTime>,
+    /// A shutdown is already pending: abort it first.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+// ---------- prefs ----------
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirm {
+    #[default]
+    Ask,
+    Allow,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ToolPref {
+    pub enabled: bool,
+    #[serde(default)]
+    pub confirm: Confirm,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePref {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Tools {
+    pub power: ToolPref,
+    pub launch_app: ToolPref,
+    pub open_url: ToolPref,
+    pub volume: ToolPref,
+    pub schedule: ToolPref,
+    #[serde(default = "info_default")]
+    pub system_info: ToolPref,
+}
+
+fn info_default() -> ToolPref {
+    ToolPref { enabled: true, confirm: Confirm::Allow } // read-only, so no card by default
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Prefs {
+    pub schema: u32,
+    pub first_run_done: bool,
+    pub model_path: Option<PathBuf>,
+    pub tools: Tools,
+    #[serde(default)]
+    pub theme: ThemePref,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        let on = ToolPref { enabled: true, confirm: Confirm::Ask };
+        Prefs {
+            schema: 1,
+            first_run_done: false,
+            model_path: None,
+            tools: Tools { power: on, launch_app: on, open_url: on, volume: on, schedule: on, system_info: info_default() },
+            theme: ThemePref::System,
+        }
+    }
+}
+
+impl Prefs {
+    /// Missing, unparseable or unknown-schema files give the defaults (and so the first-run screen).
+    pub fn load(dir: &Path) -> Prefs {
+        let p = dir.join("prefs.json");
+        let Ok(txt) = fs::read_to_string(&p) else { return Prefs::default() };
+        match serde_json::from_str::<Prefs>(&txt) {
+            Ok(x) if x.schema == 1 => x,
+            _ => {
+                let _ = fs::rename(&p, dir.join("prefs.json.bad"));
+                Prefs::default()
+            }
+        }
+    }
+
+    pub fn save(&self, dir: &Path) {
+        if let Err(e) = write_atomic(&dir.join("prefs.json"), &serde_json::to_vec_pretty(self).unwrap_or_default()) {
+            log(&format!("could not save prefs: {e}"));
+        }
+    }
+
+    pub fn model_file(&self) -> PathBuf {
+        let from_env = std::env::var_os("PCPILOT_MODEL").map(PathBuf::from); // test hook: a model kept elsewhere
+        from_env.or_else(|| self.model_path.clone()).unwrap_or_else(|| data_dir().join("model.gguf"))
+    }
+
+    pub fn tool(&self, a: &Action) -> Option<&ToolPref> {
+        let t = &self.tools;
+        match a {
+            Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. } => Some(&t.power),
+            Action::LaunchApp { .. } => Some(&t.launch_app),
+            Action::OpenUrl { .. } => Some(&t.open_url),
+            Action::SetVolume { .. } => Some(&t.volume),
+            Action::SystemInfo { .. } => Some(&t.system_info),
+            Action::Cancel | Action::Nothing { .. } => None,
+        }
+    }
+
+    pub fn allows(&self, a: &Action) -> bool {
+        self.tool(a).is_none_or(|t| t.enabled)
+            && a.when().is_none_or(|w| (w.at.is_none() && w.in_minutes.is_none()) || self.tools.schedule.enabled)
+    }
+
+    pub fn confirm_for(&self, a: &Action) -> Confirm {
+        self.tool(a).map_or(Confirm::Allow, |t| t.confirm)
+    }
+
+    /// Tool names used to filter the few-shot examples.
+    pub fn on(&self, key: &str) -> bool {
+        let t = &self.tools;
+        match key {
+            "power" => t.power.enabled,
+            "launch_app" => t.launch_app.enabled,
+            "open_url" => t.open_url.enabled,
+            "volume" => t.volume.enabled,
+            "schedule" => t.schedule.enabled,
+            "system_info" => t.system_info.enabled,
+            _ => true,
+        }
+    }
+}
+
+// ---------- grammar ----------
+
+const G_POWER: &str = r#"shutdown ::= "{\"action\":\"shutdown\"" when "}"
+restart ::= "{\"action\":\"restart\"" when "}"
+sleep ::= "{\"action\":\"sleep\"" when "}"
+"#;
+const G_LAUNCH: &str = r#"launch ::= "{\"action\":\"launch_app\",\"app\":\"" [a-zA-Z0-9 .'+&-]{1,40} "\"" when "}"
+"#;
+const G_URL: &str = r#"url ::= "{\"action\":\"open_url\",\"url\":\"https://" [a-zA-Z0-9./?=&_%-]{1,80} "\"" when "}"
+"#;
+const G_VOLUME: &str = r#"volume ::= "{\"action\":\"set_volume\",\"level\":" level when "}"
+level ::= "100" | [1-9]?[0-9]
+"#;
+const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))?) "}"
+"#;
+const G_WHEN_ON: &str = r#"when ::= ("," "\"at\":\"" hh ":" mm "\"" | "," "\"in_minutes\":" int)?
+hh ::= [01][0-9] | "2" [0-3]
+mm ::= [0-5][0-9]
+int ::= [1-9][0-9]{0,3}
+"#;
+const G_WHEN_OFF: &str = "when ::= \"\"\n";
+const G_ALWAYS: &str = r#"cancel ::= "{\"action\":\"cancel\"}"
+none ::= "{\"action\":\"none\",\"say\":\"" [a-zA-Z0-9 ,.'!?-]{1,80} "\"}"
+"#;
+
+/// Only enabled tools get a rule, so a disabled tool cannot be produced at all.
+pub fn build_grammar(p: &Prefs) -> String {
+    let t = &p.tools;
+    let mut alts: Vec<&str> = vec![];
+    let mut rules = String::new();
+    let mut add = |on: bool, names: &[&'static str], body: &str| {
+        if on {
+            alts.extend_from_slice(names);
+            rules.push_str(body);
+        }
+    };
+    add(t.power.enabled, &["shutdown", "restart", "sleep"], G_POWER);
+    add(t.launch_app.enabled, &["launch"], G_LAUNCH);
+    add(t.open_url.enabled, &["url"], G_URL);
+    add(t.volume.enabled, &["volume"], G_VOLUME);
+    add(t.system_info.enabled, &["info"], G_INFO);
+    alts.extend(["cancel", "none"]);
+    let when = if t.schedule.enabled { G_WHEN_ON } else { G_WHEN_OFF };
+    format!("root ::= {}\n{rules}{when}{G_ALWAYS}", alts.join(" | "))
+}
+
+// ---------- times ----------
+
+/// The model gives HH:MM or minutes; this picks the actual moment. None means "now".
+pub fn resolve_when(now: NaiveDateTime, w: &When) -> Option<NaiveDateTime> {
+    if let Some(at) = &w.at {
+        let (h, m) = at.split_once(':')?;
+        let t = NaiveTime::from_hms_opt(h.parse().ok()?, m.parse().ok()?, 0)?;
+        let today = now.date().and_time(t);
+        return Some(if today > now { today } else { today + Duration::days(1) });
+    }
+    let n = w.in_minutes.filter(|n| *n > 0)?.min(1440);
+    // To the nearest minute (not truncated), so "in 30 minutes" is never shown as "in 29 minutes".
+    let t = (now + Duration::minutes(n as i64)).with_nanosecond(0)?;
+    let t = if t.second() > 30 { t + Duration::seconds(60 - t.second() as i64) } else { t.with_second(0)? };
+    Some(if t > now { t } else { t + Duration::minutes(1) })
+}
+
+// ---------- installed apps ----------
+
+static APPS: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// (name, AppID) from Get-StartApps, cached. A fixed command with no model text in it.
+pub fn start_apps() -> &'static Vec<(String, String)> {
+    APPS.get_or_init(|| {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }",
+            ])
+            .creation_flags(0x0800_0000)
+            .output();
+        let Ok(out) = out else { return vec![] };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().split_once('|'))
+            .map(|(n, id)| (n.trim().to_string(), id.trim().to_string()))
+            .collect()
+    })
+}
+
+/// (real name, AppID, exact match?) for the best fuzzy match.
+pub fn find_app(query: &str) -> Option<(String, String, bool)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let apps = start_apps();
+    let score = |name: &str| {
+        let n = name.to_lowercase();
+        if n == q { Some(0) } else if n.starts_with(&q) { Some(1) } else if n.contains(&q) { Some(2) } else { None }
+    };
+    apps.iter()
+        .filter_map(|(n, id)| score(n).map(|s| (s, n.len(), n, id)))
+        .min()
+        .map(|(s, _, n, id)| (n.clone(), id.clone(), s == 0))
+}
+
+// ---------- describing ----------
+
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let ok = !host.is_empty() && url.chars().all(|c| c.is_ascii_alphanumeric() || "./?=&_%-:#:+~@!,;'".contains(c));
+    ok.then_some(host)
+}
+
+/// "shut down", "open Spotify": for the pending strip.
+fn short(a: &Action) -> String {
+    match a {
+        Action::Shutdown { .. } => "shut down".into(),
+        Action::Restart { .. } => "restart".into(),
+        Action::Sleep { .. } => "put this PC to sleep".into(),
+        Action::LaunchApp { app, .. } => format!("open {app}"),
+        Action::OpenUrl { url, .. } => format!("open {}", url_host(url).unwrap_or("a website")),
+        Action::SetVolume { level, .. } => format!("set the volume to {level}%"),
+        _ => String::new(),
+    }
+}
+
+/// (title, detail) for the confirm card. Built from resolved values, never from model prose.
+pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
+    let title = match &job.action {
+        Action::Shutdown { .. } => "Shut down this PC?".into(),
+        Action::Restart { .. } => "Restart this PC?".into(),
+        Action::Sleep { .. } => "Put this PC to sleep?".into(),
+        Action::LaunchApp { app, .. } => format!("Open {app}?"),
+        Action::OpenUrl { url, .. } => format!("Open {}?", url_host(url).unwrap_or("this website")),
+        Action::SetVolume { level, .. } => format!("Set the volume to {level}%?"),
+        Action::SystemInfo { what, drive, .. } => match what {
+            What::Disk => format!("Check the {}: drive?", drive.as_deref().unwrap_or("C")),
+            What::Memory | What::TopMemory => "Check the memory?".into(),
+            What::Battery => "Check the battery?".into(),
+            What::BootTime => "Check when this PC started?".into(),
+        },
+        Action::Cancel | Action::Nothing { .. } => String::new(),
+    };
+    let detail = match job.fire_at {
+        Some(t) => format!("{} · {}", text::when_phrase(now, t), text::humanize_duration((t - now).num_seconds())),
+        None => match &job.action {
+            Action::Shutdown { .. } | Action::Restart { .. } => "It starts in 30 seconds, and you can cancel before then.".into(),
+            Action::Sleep { .. } => "Your open work stays as it is.".into(),
+            Action::LaunchApp { .. } => "This opens an app that is already installed.".into(),
+            Action::OpenUrl { .. } => "This opens in your browser.".into(),
+            Action::SetVolume { .. } => "This changes the speaker volume.".into(),
+            _ => "This only reads information. Nothing is changed.".into(),
+        },
+    };
+    (title, detail)
+}
+
+fn none_message(say: &str, p: &Prefs) -> String {
+    let say = text::sanitize_say(say);
+    let mut can: Vec<&str> = vec![];
+    if p.tools.power.enabled { can.push("turn off, restart or sleep your PC"); }
+    match (p.tools.launch_app.enabled, p.tools.open_url.enabled) {
+        (true, true) => can.push("open apps and websites"),
+        (true, false) => can.push("open apps"),
+        (false, true) => can.push("open websites"),
+        _ => {}
+    }
+    if p.tools.volume.enabled { can.push("change the volume"); }
+    if p.tools.system_info.enabled { can.push("check things like disk space and memory"); }
+    let can = match can.len() {
+        0 => String::new(),
+        1 => format!(" I can {}.", can[0]),
+        n => format!(" I can {}, and {}.", can[..n - 1].join(", "), can[n - 1]),
+    };
+    let first = if say.is_empty() { "Sorry, I can't do that yet.".to_string() } else { say };
+    format!("{first}{can}")
+}
+
+// ---------- saved state ----------
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Shutdown,
+    Task,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Pending {
+    pub id: u64,
+    pub job: Job,
+    pub kind: Kind,
+    pub fire_at: NaiveDateTime,
+}
+
+impl Pending {
+    pub fn label(&self, now: NaiveDateTime) -> String {
+        let what = short(&self.job.action);
+        let secs = (self.fire_at - now).num_seconds();
+        if self.kind == Kind::Shutdown && secs < 60 {
+            return format!("Pending: {what} in {} seconds", secs.max(0));
+        }
+        format!("Pending: {what} {}", text::inline_when(&text::when_phrase(now, self.fire_at)))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum CardState {
+    Asking,
+    Running,
+    Done(String),
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Card {
+    pub job: Job,
+    pub title: String,
+    pub detail: String,
+    pub state: CardState,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Row {
+    pub name: String,
+    pub process: String,
+    pub processes: u32,
+    pub bytes: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Who {
+    User,
+    Bot,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Msg {
+    pub id: u64,
+    pub who: Who,
+    pub text: String,
+    #[serde(default)]
+    pub card: Option<Card>,
+    #[serde(default)]
+    pub rows: Vec<Row>,
+    #[serde(default)]
+    pub open_settings: bool,
+    /// Animation start (egui time). Not saved: old messages are fully shown.
+    #[serde(skip)]
+    pub born: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Conv {
+    pub id: u64,
+    pub title: String,
+    pub msgs: Vec<Msg>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct State {
+    pub convs: Vec<Conv>,
+    pub pending: Vec<Pending>,
+    pub next_id: u64,
+}
+
+impl State {
+    pub fn load(dir: &Path) -> State {
+        let p = dir.join("state.json");
+        let Ok(txt) = fs::read_to_string(&p) else { return State::default() };
+        let mut s = serde_json::from_str::<State>(&txt).unwrap_or_else(|_| {
+            let _ = fs::rename(&p, dir.join("state.json.bad"));
+            State::default()
+        });
+        let t = now();
+        // Cards nobody answered are stale after a restart, and finished schedules are gone.
+        for m in s.convs.iter_mut().flat_map(|c| c.msgs.iter_mut()) {
+            if let Some(c) = &mut m.card {
+                if matches!(c.state, CardState::Asking | CardState::Running) {
+                    c.state = CardState::Cancelled;
+                }
+            }
+        }
+        s.pending.retain(|p| p.fire_at > t - Duration::minutes(1));
+        s
+    }
+
+    pub fn save(&self, dir: &Path) {
+        if let Err(e) = write_atomic(&dir.join("state.json"), &serde_json::to_vec(self).unwrap_or_default()) {
+            log(&format!("could not save state: {e}"));
+        }
+    }
+
+    pub fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+}
+
+// ---------- planning: model action -> what the app does next ----------
+
+pub enum Plan {
+    Reply(String),
+    Disabled,
+    Cancel,
+    Card { job: Job, title: String, detail: String, ask: bool },
+}
+
+pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan {
+    if !prefs.allows(&a) {
+        return Plan::Disabled;
+    }
+    let mut exact = true;
+    let mut action = a.clone();
+    match &mut action {
+        Action::Nothing { say } => return Plan::Reply(none_message(say, prefs)),
+        Action::Cancel => return Plan::Cancel,
+        Action::LaunchApp { app, .. } => match find_app(app) {
+            None => return Plan::Reply(format!("I couldn't find an app called {} on this PC.", app.trim())),
+            Some((name, _, ex)) => {
+                *app = name;
+                exact = ex;
+            }
+        },
+        Action::OpenUrl { url, .. } => {
+            if url_host(url).is_none() {
+                return Plan::Reply("I can only open web addresses that start with https://.".into());
+            }
+        }
+        Action::SystemInfo { drive, count, .. } => {
+            *drive = drive.take().map(|d| d.trim().trim_end_matches(':').to_uppercase());
+            *count = count.map(|c| c.clamp(1, 10));
+        }
+        _ => {}
+    }
+    let fire_at = action.when().and_then(|w| resolve_when(now, w));
+    let replaced = matches!(action, Action::Shutdown { .. } | Action::Restart { .. })
+        .then(|| state.pending.iter().find(|p| p.kind == Kind::Shutdown))
+        .flatten();
+    let job = Job { action, fire_at, replace: replaced.is_some() };
+    let (title, mut detail) = describe(&job, now);
+    if let Some(p) = replaced {
+        let noun = if matches!(p.job.action, Action::Restart { .. }) { "restart" } else { "shutdown" };
+        detail += &format!("\nThis replaces the {noun} planned for {}.", text::mid_sentence(&text::when_phrase(now, p.fire_at)));
+    }
+    let ask = prefs.confirm_for(&a) == Confirm::Ask || !exact;
+    Plan::Card { job, title, detail, ask }
+}
+
+// ---------- executing ----------
+
+pub struct ExecErr {
+    pub code: &'static str,
+    pub text: String,
+}
+
+impl ExecErr {
+    fn failed(detail: &str) -> ExecErr {
+        log(&format!("action failed: {detail}"));
+        ExecErr { code: "action_failed", text: "Windows didn't allow that. It may be blocked by a setting on this PC, so try it from Windows or ask whoever manages this PC.".into() }
+    }
+    fn say(text: impl Into<String>) -> ExecErr {
+        ExecErr { code: "action_failed", text: text.into() }
+    }
+}
+
+#[derive(Default)]
+pub struct Outcome {
+    pub text: String,
+    pub data: Value,
+    pub rows: Vec<Row>,
+    pub pending: Option<Pending>,
+    /// Read-only answers show as a plain message, not as a card.
+    pub is_answer: bool,
+}
+
+/// The one door to the PC. Refuses anything the user has turned off.
+pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
+    if !prefs.allows(&job.action) {
+        return Err(ExecErr { code: "tool_disabled", text: "That is turned off in Settings.".into() });
+    }
+    let t = now();
+    let id = Local::now().timestamp_millis() as u64;
+    let scheduled = |text_when: NaiveDateTime| {
+        format!("Done. Scheduled for {}. You can cancel it any time.", text::mid_sentence(&text::when_phrase(t, text_when)))
+    };
+    match (&job.action, job.fire_at) {
+        (Action::SystemInfo { what, drive, count }, _) => {
+            let (text, data, rows) = system_info(*what, drive.as_deref(), *count)?;
+            Ok(Outcome { text, data, rows, is_answer: true, ..Default::default() })
+        }
+        (Action::Shutdown { .. } | Action::Restart { .. }, when) => {
+            let flag = if matches!(job.action, Action::Shutdown { .. }) { "/s" } else { "/r" };
+            let secs = when.map_or(30, |w| (w - t).num_seconds().clamp(1, 86_400));
+            if job.replace {
+                let _ = run("shutdown", &["/a"]);
+            }
+            run("shutdown", &[flag, "/t", &secs.to_string()]).map_err(|e| ExecErr::failed(&e))?;
+            let fire_at = when.unwrap_or(t + Duration::seconds(secs));
+            let text = match when {
+                Some(w) => scheduled(w),
+                None => "Done. It starts in 30 seconds. You can cancel it below.".into(),
+            };
+            let pending = Pending { id, job: job.clone(), kind: Kind::Shutdown, fire_at };
+            Ok(Outcome { text, pending: Some(pending), ..Default::default() })
+        }
+        (_, Some(w)) => {
+            schedule_task(id, w).map_err(|e| ExecErr::failed(&e))?;
+            let pending = Pending { id, job: job.clone(), kind: Kind::Task, fire_at: w };
+            Ok(Outcome { text: scheduled(w), pending: Some(pending), ..Default::default() })
+        }
+        (a, None) => Ok(Outcome { text: run_now(a)?, ..Default::default() }),
+    }
+}
+
+/// Does an immediate action. Also what a scheduled task runs through `--do`.
+fn run_now(a: &Action) -> Result<String, ExecErr> {
+    match a {
+        Action::Sleep { .. } => {
+            if dry_run() {
+                log("DRY RUN: SetSuspendState(sleep)");
+            } else {
+                // Not rundll32: that hibernates when hibernation is on.
+                unsafe { windows::Win32::System::Power::SetSuspendState(0, 0, 0) };
+            }
+            Ok("Done. Putting this PC to sleep.".into())
+        }
+        Action::LaunchApp { app, .. } => {
+            let (name, id, _) = find_app(app).ok_or_else(|| ExecErr::say(format!("I couldn't find an app called {} on this PC.", app.trim())))?;
+            run("explorer.exe", &[&format!("shell:AppsFolder\\{id}")]).map_err(|e| ExecErr::failed(&e))?;
+            Ok(format!("Done. Opening {name}."))
+        }
+        Action::OpenUrl { url, .. } => {
+            let host = url_host(url).ok_or_else(|| ExecErr::say("I can only open web addresses that start with https://."))?;
+            run("explorer.exe", &[url]).map_err(|e| ExecErr::failed(&e))?;
+            Ok(format!("Done. Opening {host}."))
+        }
+        Action::SetVolume { level, .. } => {
+            let level = (*level).min(100);
+            if dry_run() {
+                log(&format!("DRY RUN: set volume {level}"));
+            } else {
+                volume(Some(level)).map_err(|e| ExecErr::failed(&e))?;
+            }
+            Ok(format!("Done. The volume is now {level}%."))
+        }
+        _ => Err(ExecErr::say("Sorry, I can't do that yet.")),
+    }
+}
+
+/// A one-time Task Scheduler task that runs `pcpilot --do <id>` at `at`. Built from XML, not `/sc once`:
+/// that form cannot name a date without a locale-specific `/sd`, so "tomorrow" never fired. The XML also
+/// lifts the "only on AC power" default and deletes the task once it has expired. The user's own account, no elevation.
+fn schedule_task(id: u64, at: NaiveDateTime) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut args = format!("--do {id}");
+    if let Some(d) = std::env::var_os("PCPILOT_DATA_DIR") {
+        args += &format!(" --data-dir \"{}\"", d.to_string_lossy()); // test hook: keep the task on the test folder
+    }
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let fmt = |t: NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><TimeTrigger><StartBoundary>{}</StartBoundary><EndBoundary>{}</EndBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+  </Settings>
+  <Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>
+</Task>"#,
+        fmt(at),
+        fmt(at + Duration::minutes(10)),
+        esc(&exe.to_string_lossy()),
+        esc(&args)
+    );
+    let path = data_dir().join(format!("task_{id}.xml"));
+    if dry_run() {
+        log(&format!("DRY RUN: task XML\n{xml}"));
+    } else {
+        let mut bytes = vec![0xFF, 0xFE]; // UTF-16 LE with a byte order mark
+        bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
+        write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    let r = run("schtasks", &["/create", "/tn", &format!("pcpilot_{id}"), "/xml", &path.to_string_lossy(), "/f"]);
+    let _ = fs::remove_file(&path);
+    r
+}
+
+/// Stops one pending item (a shutdown countdown or a scheduled task).
+pub fn cancel_one(p: &Pending) {
+    let r = match p.kind {
+        Kind::Shutdown => run("shutdown", &["/a"]),
+        Kind::Task => run("schtasks", &["/delete", "/tn", &format!("pcpilot_{}", p.id), "/f"]),
+    };
+    if let Err(e) = r {
+        log(&format!("cancel: {e}"));
+    }
+}
+
+pub fn cancel_all(state: &mut State) -> usize {
+    let n = state.pending.len();
+    state.pending.iter().for_each(cancel_one);
+    state.pending.clear();
+    n
+}
+
+/// After Settings change: stop pending items whose tool is now off.
+pub fn cancel_disabled(state: &mut State, prefs: &Prefs) {
+    state.pending.retain(|p| {
+        let keep = prefs.allows(&p.job.action);
+        if !keep {
+            cancel_one(p);
+        }
+        keep
+    });
+}
+
+pub fn add_pending(state: &mut State, p: Pending) {
+    if p.kind == Kind::Shutdown {
+        state.pending.retain(|q| q.kind != Kind::Shutdown);
+    }
+    state.pending.push(p);
+}
+
+/// `pcpilot.exe --do <id>`: what Task Scheduler runs. Re-checks prefs, so a tool turned off later does nothing.
+pub fn do_pending(id: u64) -> Result<(), ExecErr> {
+    let dir = data_dir();
+    let prefs = Prefs::load(&dir);
+    let mut st = State::load(&dir);
+    let _ = run("schtasks", &["/delete", "/tn", &format!("pcpilot_{id}"), "/f"]); // the task is spent, whatever happens next
+    let i = st.pending.iter().position(|p| p.id == id).ok_or_else(|| ExecErr::say("That task is no longer pending."))?;
+    let p = st.pending.remove(i);
+    st.save(&dir);
+    if !prefs.allows(&p.job.action) {
+        return Err(ExecErr { code: "tool_disabled", text: "That is turned off in Settings.".into() });
+    }
+    run_now(&p.job.action).map(|_| ())
+}
+
+// ---------- Windows: volume ----------
+
+/// Sets the master volume (0-100) and/or returns the current one.
+pub fn volume(set: Option<u8>) -> Result<u8, String> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let r = (|| -> windows::core::Result<u8> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
+            if let Some(l) = set {
+                vol.SetMasterVolumeLevelScalar(l as f32 / 100.0, std::ptr::null())?;
+            }
+            Ok((vol.GetMasterVolumeLevelScalar()? * 100.0).round() as u8)
+        })();
+        CoUninitialize();
+        r.map_err(|e| e.to_string())
+    }
+}
+
+// ---------- Windows: read-only system information ----------
+
+const FRIENDLY: &[(&str, &str)] = &[
+    ("svchost", "Windows services"),
+    ("msmpeng", "Windows Defender"),
+    ("msedgewebview2", "Edge WebView2"),
+    ("code", "VS Code"),
+    ("explorer", "Windows Explorer"),
+    ("memory compression", "Windows memory compression"),
+    ("memcompression", "Windows memory compression"),
+    ("dwm", "Desktop Window Manager"),
+    ("system", "Windows System"),
+    ("msedge", "Microsoft Edge"),
+];
+
+pub fn friendly_name(exe: &str) -> String {
+    let base = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe);
+    let key = base.to_lowercase();
+    FRIENDLY.iter().find(|(k, _)| *k == key).map_or_else(|| text::capitalise_first(base), |(_, v)| v.to_string())
+}
+
+struct Mem {
+    total: u64,
+    used: u64,
+}
+
+fn memory() -> Result<Mem, ExecErr> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut m) }.map_err(|e| ExecErr::failed(&e.to_string()))?;
+    Ok(Mem { total: m.ullTotalPhys, used: m.ullTotalPhys - m.ullAvailPhys })
+}
+
+/// Working set per program name, biggest first. The Windows performance counters list every process
+/// (services and Memory Compression included) without admin rights; if they are unavailable, fall back to
+/// walking the processes and skipping the ones we cannot open.
+pub fn memory_by_program() -> Vec<Row> {
+    let rows = counters_by_program();
+    if rows.is_empty() { toolhelp_by_program() } else { rows }
+}
+
+fn counters_by_program() -> Vec<Row> {
+    use windows::Win32::System::Performance::{PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW};
+    use windows::core::w;
+    let mut groups: HashMap<String, Row> = HashMap::new();
+    unsafe {
+        let (mut q, mut c) = (PDH_HQUERY::default(), PDH_HCOUNTER::default());
+        if PdhOpenQueryW(None, 0, &mut q) != 0 {
+            return vec![];
+        }
+        let (mut size, mut count) = (0u32, 0u32);
+        let ok = PdhAddEnglishCounterW(q, w!("\\Process(*)\\Working Set"), 0, &mut c) == 0
+            && PdhCollectQueryData(q) == 0
+            && PdhGetFormattedCounterArrayW(c, PDH_FMT_LARGE, &mut size, &mut count, None) != 0; // asks for the buffer size
+        if ok && size > 0 {
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)]; // 8-byte aligned
+            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(c, PDH_FMT_LARGE, &mut size, &mut count, Some(items)) == 0 {
+                for it in std::slice::from_raw_parts(items, count as usize) {
+                    let name = it.szName.to_string().unwrap_or_default();
+                    let base = name.split('#').next().unwrap_or("").to_string(); // "chrome#12" is the 13th chrome
+                    if base.is_empty() || base == "_Total" || base == "Idle" {
+                        continue;
+                    }
+                    let row = groups.entry(base.to_lowercase()).or_insert_with(|| Row { name: friendly_name(&base), process: base.clone(), processes: 0, bytes: 0 });
+                    row.processes += 1;
+                    row.bytes += it.FmtValue.Anonymous.largeValue.max(0) as u64;
+                }
+            }
+        }
+        PdhCloseQuery(q);
+    }
+    let mut rows: Vec<Row> = groups.into_values().collect();
+    rows.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    rows
+}
+
+fn toolhelp_by_program() -> Vec<Row> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut groups: HashMap<String, Row> = HashMap::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut pe).is_ok();
+        while ok {
+            if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID) {
+                let mut pmc = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+                if GetProcessMemoryInfo(h, &mut pmc, pmc.cb).is_ok() {
+                    let n = pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len());
+                    let exe = String::from_utf16_lossy(&pe.szExeFile[..n]);
+                    let key = exe.to_lowercase();
+                    let row = groups.entry(key).or_insert_with(|| Row { name: friendly_name(&exe), process: exe.clone(), processes: 0, bytes: 0 });
+                    row.processes += 1;
+                    row.bytes += pmc.WorkingSetSize as u64;
+                }
+                let _ = CloseHandle(h);
+            }
+            ok = Process32NextW(snap, &mut pe).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    let mut rows: Vec<Row> = groups.into_values().collect();
+    rows.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    rows
+}
+
+fn fast_startup_on() -> bool {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut data, mut size) = (0u32, 4u32);
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power"),
+            w!("HiberbootEnabled"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    r.is_ok() && data == 1
+}
+
+fn system_info(what: What, drive: Option<&str>, count: Option<u32>) -> Result<(String, Value, Vec<Row>), ExecErr> {
+    let none = Vec::new;
+    match what {
+        What::Disk => {
+            use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+            use windows::core::HSTRING;
+            let letter = drive.and_then(|d| d.chars().next()).filter(char::is_ascii_alphabetic).map_or('C', |c| c.to_ascii_uppercase());
+            let (mut free, mut total) = (0u64, 0u64);
+            let r = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(format!("{letter}:\\")), Some(&mut free), Some(&mut total), None) };
+            if r.is_err() || total == 0 {
+                return Err(ExecErr::say(format!("I couldn't find a {letter}: drive on this PC.")));
+            }
+            let pct = text::pct(total - free, total);
+            let text = format!("Your {letter}: drive is {pct}% full. {} free out of {}.", text::fmt_gb(free, false), text::fmt_gb(total, false));
+            Ok((text, json!({"drive": letter.to_string(), "total_bytes": total, "free_bytes": free, "used_percent": pct}), none()))
+        }
+        What::Memory => {
+            let m = memory()?;
+            let pct = text::pct(m.used, m.total);
+            let text = format!("Memory: {} in use out of {} ({pct}%).", text::fmt_gb(m.used, true), text::fmt_gb(m.total, true));
+            Ok((text, json!({"total_bytes": m.total, "used_bytes": m.used, "percent": pct}), none()))
+        }
+        What::Battery => {
+            use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+            let mut s = SYSTEM_POWER_STATUS::default();
+            unsafe { GetSystemPowerStatus(&mut s) }.map_err(|e| ExecErr::failed(&e.to_string()))?;
+            if s.BatteryFlag == 128 || s.BatteryLifePercent == 255 {
+                return Ok(("This PC has no battery.".into(), json!({"present": false}), none()));
+            }
+            let (pct, charging, plugged) = (s.BatteryLifePercent, s.BatteryFlag & 8 != 0, s.ACLineStatus == 1);
+            let state = if charging { "charging" } else if plugged { "plugged in" } else { "not charging" };
+            Ok((format!("Battery is at {pct}% and {state}."), json!({"present": true, "percent": pct, "charging": charging, "plugged_in": plugged}), none()))
+        }
+        What::BootTime => {
+            let up = (unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000) as i64;
+            let t = Local::now();
+            let boot = (t - Duration::seconds(up)).naive_local();
+            let when = text::inline_when(&text::when_phrase(now(), boot));
+            let mut text = format!("This PC last started {when}, {}.", text::ago_words(up));
+            if fast_startup_on() {
+                text += " Fast Startup is on, so Shut down doesn't reset this. Restart does.";
+            }
+            let iso = (t - Duration::seconds(up)).format("%Y-%m-%dT%H:%M:%S%:z").to_string();
+            Ok((text, json!({"boot_time": iso, "uptime_seconds": up, "fast_startup": fast_startup_on()}), none()))
+        }
+        What::TopMemory => {
+            let m = memory()?;
+            let n = count.unwrap_or(5).clamp(1, 10) as usize;
+            let mut rows = memory_by_program();
+            rows.truncate(n);
+            let items: Vec<String> = rows
+                .iter()
+                .map(|r| {
+                    if r.processes > 1 { format!("{} ({}, {} processes)", r.name, text::fmt_gb(r.bytes, true), r.processes) } else { format!("{} ({})", r.name, text::fmt_gb(r.bytes, true)) }
+                })
+                .collect();
+            let list = match items.len() {
+                0 => String::new(),
+                1 => items[0].clone(),
+                k => format!("{} and {}", items[..k - 1].join(", "), items[k - 1]),
+            };
+            let mut text = format!(
+                "Memory is {}% used: {} of {}. The biggest users are {list}.",
+                text::pct(m.used, m.total),
+                text::fmt_gb(m.used, true),
+                text::fmt_gb(m.total, true)
+            );
+            if rows.iter().map(|r| r.bytes).sum::<u64>() > m.total {
+                text += " Programs share some memory, so these numbers can add up to more than the total.";
+            }
+            let top: Vec<Value> = rows.iter().map(|r| json!({"name": r.name, "process": r.process, "processes": r.processes, "bytes": r.bytes})).collect();
+            Ok((text, json!({"total_bytes": m.total, "used_bytes": m.used, "percent": text::pct(m.used, m.total), "top": top}), rows))
+        }
+    }
+}
+
+// ---------- tests ----------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn dt(d: u32, h: u32, m: u32, s: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, s).unwrap()
+    }
+    fn at(s: &str) -> When {
+        When { at: Some(s.into()), in_minutes: None }
+    }
+    fn mins(n: u32) -> When {
+        When { at: None, in_minutes: Some(n) }
+    }
+
+    #[test]
+    fn resolve_when_picks_next_occurrence() {
+        let now = dt(13, 21, 40, 20);
+        assert_eq!(resolve_when(now, &at("04:00")), Some(dt(14, 4, 0, 0)));
+        assert_eq!(resolve_when(now, &at("22:00")), Some(dt(13, 22, 0, 0)));
+        assert_eq!(resolve_when(now, &at("21:40")), Some(dt(14, 21, 40, 0))); // this minute has passed
+        assert_eq!(resolve_when(now, &mins(30)), Some(dt(13, 22, 10, 0)));
+        assert_eq!(resolve_when(dt(13, 21, 40, 50), &mins(30)), Some(dt(13, 22, 11, 0))); // rounds up, never down to 29 minutes
+        assert_eq!(resolve_when(dt(13, 23, 50, 0), &mins(20)), Some(dt(14, 0, 10, 0)));
+        assert_eq!(resolve_when(now, &mins(0)), None);
+        assert_eq!(resolve_when(now, &When::default()), None);
+        assert_eq!(resolve_when(now, &mins(99_999)), Some(dt(14, 21, 40, 0))); // capped at 24 hours
+        assert_eq!(resolve_when(now, &at("25:99")), None);
+    }
+
+    #[test]
+    fn disabled_tool_is_absent_from_grammar_and_refused_by_execute() {
+        let mut p = Prefs::default();
+        let all = build_grammar(&p);
+        assert!(all.contains("shutdown") && all.contains("launch_app") && all.contains("system_info"));
+        p.tools.power.enabled = false;
+        p.tools.launch_app.enabled = false;
+        p.tools.system_info.enabled = false;
+        let g = build_grammar(&p);
+        for gone in ["shutdown", "restart", "sleep", "launch", "system_info"] {
+            assert!(!g.contains(gone), "{gone} should be absent:\n{g}");
+        }
+        assert!(g.contains("cancel") && g.contains("none") && g.contains("open_url"));
+        let job = Job { action: Action::Shutdown { when: When::default() }, fire_at: None, replace: false };
+        let err = execute(&job, &p).err().expect("must refuse");
+        assert_eq!(err.code, "tool_disabled");
+        let job = Job { action: Action::SystemInfo { what: What::Memory, drive: None, count: None }, fire_at: None, replace: false };
+        assert!(execute(&job, &p).is_err());
+        // scheduling off: no `when` fields at all, and a scheduled action is refused
+        p.tools.schedule.enabled = false;
+        assert!(!build_grammar(&p).contains("in_minutes"));
+        let timed = Action::OpenUrl { url: "https://example.com".into(), when: mins(5) };
+        assert!(!p.allows(&timed));
+    }
+
+    #[test]
+    fn actions_roundtrip_json() {
+        let a: Action = serde_json::from_str(r#"{"action":"shutdown","at":"04:00"}"#).unwrap();
+        assert_eq!(a, Action::Shutdown { when: at("04:00") });
+        let a: Action = serde_json::from_str(r#"{"action":"restart","in_minutes":30}"#).unwrap();
+        assert_eq!(a, Action::Restart { when: mins(30) });
+        let a: Action = serde_json::from_str(r#"{"action":"sleep"}"#).unwrap();
+        assert_eq!(a, Action::Sleep { when: When::default() });
+        let a: Action = serde_json::from_str(r#"{"action":"set_volume","level":40}"#).unwrap();
+        assert_eq!(a, Action::SetVolume { level: 40, when: When::default() });
+        let a: Action = serde_json::from_str(r#"{"action":"system_info","what":"top_memory","count":3}"#).unwrap();
+        assert_eq!(a, Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3) });
+        let a: Action = serde_json::from_str(r#"{"action":"none","say":"I can't do that yet."}"#).unwrap();
+        assert!(matches!(a, Action::Nothing { .. }));
+        assert_eq!(serde_json::to_string(&Action::Cancel).unwrap(), r#"{"action":"cancel"}"#);
+        assert!(serde_json::from_str::<Action>(r#"{"action":"format_disk"}"#).is_err());
+    }
+
+    #[test]
+    fn corrupt_or_unknown_prefs_fall_back_to_first_run() {
+        let dir = std::env::temp_dir().join(format!("pcpilot_t_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!Prefs::load(&dir).first_run_done); // missing
+        fs::write(dir.join("prefs.json"), "{ this is not json").unwrap();
+        assert!(!Prefs::load(&dir).first_run_done);
+        assert!(dir.join("prefs.json.bad").exists() && !dir.join("prefs.json").exists());
+        let mut p = Prefs::default();
+        p.first_run_done = true;
+        p.schema = 7;
+        fs::write(dir.join("prefs.json"), serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(!Prefs::load(&dir).first_run_done); // unknown schema
+        p.schema = 1;
+        p.save(&dir);
+        assert!(Prefs::load(&dir).first_run_done);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn friendly_names_and_grouping_names() {
+        assert_eq!(friendly_name("svchost.exe"), "Windows services");
+        assert_eq!(friendly_name("Memory Compression"), "Windows memory compression");
+        assert_eq!(friendly_name("chrome.exe"), "Chrome");
+        assert_eq!(friendly_name("rustc.exe"), "Rustc");
+        assert_eq!(friendly_name("Code.exe"), "VS Code");
+        assert_eq!(friendly_name("System"), "Windows System");
+    }
+
+    #[test]
+    fn thirty_minutes_reads_as_thirty_minutes() {
+        let p = Prefs::default();
+        for secs in [0, 10, 29, 30, 31, 50, 59] {
+            let t = dt(13, 3, 47, secs);
+            match plan(Action::Restart { when: mins(30) }, &p, &State::default(), t) {
+                Plan::Card { detail, .. } => assert!(detail.contains("in 30 minutes"), "{secs}s: {detail}"),
+                _ => panic!(),
+            }
+        }
+    }
+
+    #[test]
+    fn plan_wording() {
+        let p = Prefs::default();
+        let s = State::default();
+        let t = dt(13, 21, 40, 0);
+        let a = Action::Shutdown { when: at("04:00") };
+        match plan(a, &p, &s, t) {
+            Plan::Card { title, detail, ask, .. } => {
+                assert_eq!(title, "Shut down this PC?");
+                assert!(detail.contains("Tomorrow at") && detail.contains("in 6 hours 20 minutes"), "{detail}");
+                assert!(ask);
+            }
+            _ => panic!("expected a card"),
+        }
+        let off = Action::Shutdown { when: When::default() };
+        let mut p2 = p.clone();
+        p2.tools.power.enabled = false;
+        assert!(matches!(plan(off, &p2, &s, t), Plan::Disabled));
+        assert!(matches!(plan(Action::Nothing { say: String::new() }, &p, &s, t), Plan::Reply(m) if m.starts_with("Sorry, I can't do that yet. I can turn off")));
+        let url = Action::OpenUrl { url: "https://youtube.com/watch?v=1".into(), when: When::default() };
+        match plan(url, &p, &s, t) {
+            Plan::Card { title, .. } => assert_eq!(title, "Open youtube.com?"),
+            _ => panic!(),
+        }
+        let bad = Action::OpenUrl { url: "http://x.com".into(), when: When::default() };
+        assert!(matches!(plan(bad, &p, &s, t), Plan::Reply(_)));
+    }
+
+    #[test]
+    fn read_only_answers_are_real() {
+        let disk = system_info(What::Disk, Some("C"), None).ok().unwrap();
+        assert!(disk.0.starts_with("Your C: drive is "), "{}", disk.0);
+        let err = system_info(What::Disk, Some("Q"), None).err();
+        if let Some(e) = err {
+            assert_eq!(e.text, "I couldn't find a Q: drive on this PC.");
+        }
+        let mem = system_info(What::Memory, None, None).ok().unwrap();
+        assert!(mem.0.starts_with("Memory: "), "{}", mem.0);
+        let top = system_info(What::TopMemory, None, Some(3)).ok().unwrap();
+        assert!(top.2.len() == 3 && top.2[0].bytes >= top.2[1].bytes);
+        assert!(system_info(What::BootTime, None, None).ok().unwrap().0.starts_with("This PC last started"));
+    }
+
+    #[test]
+    fn turning_a_tool_off_cancels_its_pending_items() {
+        // dry run: cancel_one only prints
+        unsafe { std::env::set_var("PCPILOT_DRY_RUN", "1") };
+        let t = now();
+        let mk = |id, action| Pending { id, job: Job { action, fire_at: Some(t + Duration::hours(1)), replace: false }, kind: Kind::Task, fire_at: t + Duration::hours(1) };
+        let mut st = State::default();
+        st.pending.push(mk(1, Action::LaunchApp { app: "Notepad".into(), when: mins(60) }));
+        st.pending.push(mk(2, Action::OpenUrl { url: "https://example.com".into(), when: mins(60) }));
+        let mut p = Prefs::default();
+        p.tools.launch_app.enabled = false;
+        cancel_disabled(&mut st, &p);
+        assert_eq!(st.pending.len(), 1);
+        assert_eq!(st.pending[0].id, 2);
+        p.tools.schedule.enabled = false; // scheduling off cancels everything timed
+        cancel_disabled(&mut st, &p);
+        assert!(st.pending.is_empty());
+    }
+
+    /// Run on purpose: `cargo test volume_roundtrip -- --ignored`. Changes the volume through execute(), then puts it back.
+    #[test]
+    #[ignore]
+    fn volume_roundtrip() {
+        let before = volume(None).unwrap();
+        let target = if before == 33 { 34 } else { 33 };
+        let job = Job { action: Action::SetVolume { level: target, when: When::default() }, fire_at: None, replace: false };
+        let out = execute(&job, &Prefs::default()).ok().expect("volume set");
+        assert_eq!(out.text, format!("Done. The volume is now {target}%."));
+        assert_eq!(volume(None).unwrap(), target);
+        assert_eq!(volume(Some(before)).unwrap(), before); // restored
+    }
+    /// The one allowed real power check: schedule a shutdown in an hour, then cancel it at once.
+    #[test]
+    #[ignore]
+    fn real_schedule_and_cancel_shutdown() {
+        struct Abort; // whatever happens, leave no shutdown pending
+        impl Drop for Abort {
+            fn drop(&mut self) {
+                let _ = Command::new("shutdown").arg("/a").creation_flags(0x0800_0000).output();
+            }
+        }
+        let _guard = Abort;
+        let mut p = Prefs::default();
+        p.tools.power.confirm = Confirm::Allow;
+        let t = now();
+        let job = Job { action: Action::Shutdown { when: mins(60) }, fire_at: Some(t + Duration::minutes(60)), replace: false };
+        let out = execute(&job, &p).ok().expect("scheduled");
+        let pending = out.pending.expect("pending item");
+        assert_eq!(pending.kind, Kind::Shutdown);
+        let mut st = State::default();
+        add_pending(&mut st, pending);
+        let n = cancel_all(&mut st);
+        assert_eq!(n, 1);
+        assert!(run("shutdown", &["/a"]).is_err(), "nothing should be left to abort"); // /a fails when no shutdown is pending
+    }
+}

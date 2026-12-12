@@ -1,0 +1,15 @@
+﻿[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# llama.cpp is built by cmake. Its build script only follows crt-static through these: the MSVC
+# runtime must be /MT or the link fails with unresolved __imp_* symbols.
+LLAMA_STATIC_CRT = "1"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
+# ggml CPU backend at an AVX2 baseline (Haswell, 2013+). main() checks for AVX2 at startup.
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "ON"

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" role="img" aria-labelledby="t d">
+<title id="t">pcpilot demo</title>
+<desc id="d">Animated demo: the user types "shut down my PC at 4am", pcpilot shows a confirm card, the user clicks Yes and the shutdown is scheduled.</desc>
+<defs>
+<linearGradient id="ac" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+<clipPath id="tc"><rect class="tw" x="270" y="394" width="0" height="28"/></clipPath>
+</defs>
+<style>
+text{font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.mono{font-family:ui-monospace,Consolas,"SFMono-Regular",Menlo,monospace}
+.f{animation:life 14s infinite}
+@keyframes life{0%{opacity:0}2%,92%{opacity:1}100%{opacity:0}}
+.tw{animation:tw 14s infinite steps(22,end)}
+@keyframes tw{0%,7%{width:0}21%,100%{width:260px}}
+.tg{animation:tg 14s infinite}
+@keyframes tg{0%,6.9%{opacity:0}7%,21.4%{opacity:1}21.5%,100%{opacity:0}}
+.ph{animation:ph 14s infinite}
+@keyframes ph{0%,6.9%{opacity:1}7%,21.4%{opacity:0}21.5%,100%{opacity:1}}
+.ub{animation:ub 14s infinite}
+@keyframes ub{0%,21.4%{opacity:0;transform:translateY(10px)}23.5%,100%{opacity:1;transform:translateY(0)}}
+.s0{animation:s0 14s infinite}
+@keyframes s0{0%,21.4%{opacity:1}21.5%,100%{opacity:0}}
+.s1{animation:s1 14s infinite}
+@keyframes s1{0%,21.4%{opacity:0}21.5%,100%{opacity:1}}
+.dg{animation:dg 14s infinite}
+@keyframes dg{0%,28.5%{opacity:0}29%,36.5%{opacity:1}37.1%,100%{opacity:0}}
+.dot{animation:bn .9s ease-in-out infinite}
+@keyframes bn{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.cd{animation:cd 14s infinite}
+@keyframes cd{0%,37%{opacity:0;transform:translateY(10px)}39%,100%{opacity:1;transform:translateY(0)}}
+.ask{animation:ask 14s infinite}
+@keyframes ask{0%,61%{opacity:1}61.6%,100%{opacity:0}}
+.dn{animation:dn 14s infinite}
+@keyframes dn{0%,61%{opacity:0}62.5%,100%{opacity:1}}
+.yes{transform-box:fill-box;transform-origin:center;animation:yes 14s infinite}
+@keyframes yes{0%,57%{transform:scale(1)}58.5%{transform:scale(.94)}61%,100%{transform:scale(1)}}
+.hl{animation:hl 14s infinite}
+@keyframes hl{0%,57%{opacity:0}58.5%{opacity:.3}61%,100%{opacity:0}}
+.pg{animation:pg 14s infinite}
+@keyframes pg{0%,63%{opacity:0;transform:translateY(8px)}65.5%,100%{opacity:1;transform:translateY(0)}}
+.pu{animation:pu 1.4s ease-in-out infinite}
+@keyframes pu{50%{opacity:.3}}
+</style>
+<rect width="900" height="460" rx="18" fill="#0b1020"/>
+<rect x="20" y="20" width="860" height="420" rx="16" fill="#0f1634" stroke="#26305a"/>
+<path d="M20 64V36A16 16 0 0 1 36 20H864A16 16 0 0 1 880 36V64Z" fill="#131c40"/>
+<circle cx="46" cy="42" r="6" fill="#f87171"/><circle cx="68" cy="42" r="6" fill="#fbbf24"/><circle cx="90" cy="42" r="6" fill="#34d399"/>
+<text x="450" y="47" font-size="14" font-weight="600" text-anchor="middle" fill="#8b93b8">pcpilot</text>
+<path d="M20 64H230V440H36A16 16 0 0 1 20 424Z" fill="#0c1229"/>
+<line x1="230" y1="64" x2="230" y2="440" stroke="#26305a"/>
+<g class="f">
+<text x="44" y="96" font-size="11" letter-spacing="2" fill="#6b74a0">CONVERSATIONS</text>
+<rect x="34" y="110" width="182" height="32" rx="8" fill="#1b2557"/>
+<text class="s0" x="48" y="131" font-size="14" fill="#a9b1d6">New chat</text>
+<text class="s1" x="48" y="131" font-size="14" font-weight="600" fill="#ffffff">Shut down my PC at 4am</text>
+<text x="48" y="168" font-size="14" fill="#a9b1d6">Open Spotify</text>
+<text x="48" y="206" font-size="14" fill="#a9b1d6">Set volume to 40</text>
+<text x="48" y="244" font-size="14" fill="#a9b1d6">Restart in 30 min</text>
+
+<g class="ub"><rect x="600" y="88" width="250" height="44" rx="12" fill="url(#ac)"/><text x="618" y="116" font-size="16" fill="#ffffff">Shut down my PC at 4am</text></g>
+
+<g class="dg"><circle class="dot" cx="266" cy="190" r="5" fill="#8b93b8"/><circle class="dot" cx="286" cy="190" r="5" fill="#8b93b8" style="animation-delay:.15s"/><circle class="dot" cx="306" cy="190" r="5" fill="#8b93b8" style="animation-delay:.3s"/></g>
+
+<g class="cd">
+<rect x="250" y="162" width="540" height="156" rx="14" fill="#151f45" stroke="#3b4a8a"/>
+<rect class="dn" x="250" y="162" width="540" height="156" rx="14" fill="none" stroke="#34d399" stroke-width="1.5"/>
+<g class="ask">
+<text x="274" y="198" font-size="19" font-weight="700" fill="#ffffff">Shut down this PC?</text>
+<text x="274" y="224" font-size="15" fill="#a9b1d6">Tomorrow at 04:00  ·  in 6 hours 20 minutes</text>
+<g class="yes"><rect x="274" y="250" width="120" height="40" rx="10" fill="#7c5cff"/><rect class="hl" x="274" y="250" width="120" height="40" rx="10" fill="#ffffff"/><text x="334" y="275" font-size="15" font-weight="700" text-anchor="middle" fill="#ffffff">Yes</text></g>
+<rect x="408" y="250" width="120" height="40" rx="10" fill="none" stroke="#3b4a8a"/>
+<text x="468" y="275" font-size="15" text-anchor="middle" fill="#c3c9e6">Cancel</text>
+</g>
+<g class="dn">
+<path d="M276 200l7 7 13-14" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="308" y="206" font-size="19" font-weight="700" fill="#34d399">Done.</text>
+<text x="274" y="238" font-size="15" fill="#a9b1d6">Scheduled for tomorrow at 04:00. You can cancel it any time.</text>
+</g>
+</g>
+
+<g class="pg">
+<rect x="250" y="336" width="540" height="40" rx="10" fill="#1a1830" stroke="#fbbf24" stroke-opacity=".5"/>
+<circle class="pu" cx="272" cy="356" r="5" fill="#fbbf24"/>
+<text x="290" y="361" font-size="15" fill="#fbbf24">Pending: shut down tomorrow at 04:00</text>
+<rect x="700" y="345" width="76" height="22" rx="11" fill="none" stroke="#fbbf24"/>
+<text x="738" y="361" font-size="12" text-anchor="middle" fill="#fbbf24">Cancel</text>
+</g>
+
+<rect x="250" y="388" width="610" height="40" rx="12" fill="#0c1229" stroke="#26305a"/>
+<text class="ph" x="270" y="413" font-size="15" fill="#6b74a0">Ask pcpilot to do something…</text>
+<g class="tg"><text class="mono" x="270" y="413" font-size="16" fill="#e6e9f5" clip-path="url(#tc)">shut down my PC at 4am</text></g>
+<circle cx="836" cy="408" r="14" fill="url(#ac)"/>
+<path d="M836 415V401M829 408l7-7 7 7" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>
