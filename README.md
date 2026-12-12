@@ -98,7 +98,7 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Get started
 
-You need Windows 10 or 11 (64-bit), a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model.
+You need Windows 10 or 11 (64-bit), a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
 
 1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
 2. Double-click it. On first run, tick the things you want it to do.
@@ -137,7 +137,7 @@ cargo test --release                                     # unit tests
 
 Early preview, tested on Windows 11 only. The exe is not code-signed yet, and it has not been tried on a clean PC.
 
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action on unusual wording, and a confirm card always shows what it understood so you can say no. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
+Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action on unusual wording, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, a request for it can come back as the nearest allowed action (with Open apps off, "open notepad" offers to open notepad.com instead), and nothing runs without your Yes. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
 
 ## Credits
 
