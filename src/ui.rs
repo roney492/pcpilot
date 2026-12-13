@@ -773,6 +773,12 @@ pub fn card_m<R>(ui: &mut Ui, p: &Pal, border: Color32, fill: Color32, shadow: b
     r
 }
 
+/// A chat message bubble: the surface and border of a card, with no accent hairline. (The hairline is for large cards;
+/// on a one-line bubble it showed up as a stray short line in the corner.)
+pub fn bubble<R>(ui: &mut Ui, p: &Pal, inner: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    Frame::new().fill(p.card).stroke(Stroke::new(1.0, p.border)).corner_radius(14).inner_margin(Margin::same(16)).show(ui, inner)
+}
+
 /// A vertical scroll area that says there is more below: a thin always-visible bar and a fade at the bottom edge.
 /// `to_bottom` jumps to the end (used by the screenshot scene that shows the last cards).
 pub fn scroll_with_fade(ui: &mut Ui, p: &Pal, to_bottom: bool, add: impl FnOnce(&mut Ui)) {

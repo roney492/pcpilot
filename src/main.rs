@@ -4,6 +4,7 @@
 mod actions;
 mod download;
 mod llm;
+mod speech;
 mod text;
 mod tray;
 mod ui;
@@ -78,6 +79,7 @@ fn main() {
 const HELP: &str = "pcpilot --parse \"<text>\" [--json]\n\
 pcpilot --parse-batch <file>   (one prompt per line; one JSON line per prompt; the model loads once)\n\
 pcpilot --run \"<text>\" [--yes] [--json]\n\
+        (add --voice to --parse or --run: the text came from a speech recogniser; spoken numbers become digits and every change asks)\n\
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
@@ -87,7 +89,13 @@ pcpilot --screenshot out.png [--scene NAME] [--theme dark|light] [--size 980x680
           flow start (scripted, need PCPILOT_DATA_DIR) focus (typing after Back/New chat/dismiss) disabled\n\
           anim and animmsg (give a FOLDER instead of out.png: writes frame_0..5.png)\n\
 Environment: PCPILOT_DATA_DIR, PCPILOT_DRY_RUN=1, PCPILOT_FAKE_MODEL=1, PCPILOT_MODEL=<path>";
-fn emit(json_mode: bool, v: Value, plain: &str, code: i32) -> i32 {
+/// What `--voice` heard after tidying, added to every JSON answer so a test can see it.
+static HEARD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn emit(json_mode: bool, mut v: Value, plain: &str, code: i32) -> i32 {
+    if let (Some(h), Some(o)) = (HEARD.get(), v.as_object_mut()) {
+        o.insert("heard".into(), json!(h));
+    }
     println!("{}", if json_mode { v.to_string() } else { plain.to_string() });
     code
 }
@@ -213,13 +221,22 @@ fn run_cli(args: &Args) -> i32 {
     if args.flag("--parse") && args.val("--parse").is_none() {
         return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --parse \"open Spotify\"", 2);
     }
-    if let Some(text) = args.val("--parse") {
+    // --voice: the text is what a speech recogniser wrote. Spoken numbers become digits, and everything asks first.
+    let voice = args.flag("--voice");
+    let tidy = |t: String| if voice { speech::normalize_spoken(&t) } else { t };
+    if let Some(text) = args.val("--parse").map(tidy) {
+        if voice {
+            let _ = HEARD.set(text.clone());
+        }
         return match parse_text(&text, &prefs) {
             Ok((raw, a)) => emit(json_mode, json!({"ok": true, "action": a}), &raw, 0),
             Err((c, t, e)) => fail(json_mode, c, &t, e),
         };
     }
-    let Some(text) = args.val("--run") else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
+    let Some(text) = args.val("--run").map(tidy) else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
+    if voice {
+        let _ = HEARD.set(text.clone());
+    }
     let (_, action) = match parse_text(&text, &prefs) {
         Ok(x) => x,
         Err((c, t, e)) => return fail(json_mode, c, &t, e),
@@ -227,7 +244,7 @@ fn run_cli(args: &Args) -> i32 {
     let mut state = State::load(&dir);
     prefs.first_run_done = true;
     let a_json = serde_json::to_value(&action).unwrap_or_default();
-    match plan(action, &prefs, &state, now()) {
+    match plan_with(action, &prefs, &state, now(), voice) {
         Plan::Reply(t) => emit(json_mode, json!({"ok": true, "action": a_json, "answer": t, "executed": false}), &t, 0),
         Plan::Disabled(why) => fail(json_mode, "tool_disabled", &why, 4),
         Plan::Cancel => {
@@ -1228,7 +1245,11 @@ impl App {
                         }
                     }
                     if self.thinking.is_some() || self.busy > 0 {
-                        ui::card(ui, &p, p.border, p.card, false, |ui| ui::thinking_dots(ui, &p));
+                        // just the dots: a bordered bubble around them looked like an empty message
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.0);
+                            ui::thinking_dots(ui, &p);
+                        });
                     }
                     ui.add_space(8.0);
                     if go {
@@ -1295,7 +1316,7 @@ impl App {
                     } else {
                         ui.scope(|ui| {
                             ui.set_max_width(ui.available_width() * 0.88);
-                            ui::card(ui, &p, p.border, p.card, false, |ui| {
+                            ui::bubble(ui, &p, |ui| {
                                 ui::label(ui, ui::body(&m.text, &p));
                                 if !m.rows.is_empty() {
                                     ui.add_space(4.0);

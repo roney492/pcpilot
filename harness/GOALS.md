@@ -23,6 +23,7 @@ Every sentence below is a goal, and every goal has a gate in `verify.ps1` that c
 | G14 | In the real window: buttons visibly animate on hover, and Yes and Cancel share a size (`-Gui`). |
 | G15 | Nothing is left behind by the gate: no processes it started, no scheduled tasks. |
 | G16 | Closing apps asks first, refuses Windows' own programs and PC Pilot itself, stops only the program named (a throwaway copy of cmd.exe the gate starts), and honours the Settings switch. |
+| G17 | Voice text path: transcripts as a speech recogniser writes them ("at 4M", "sea drive", "p m", spoken numbers) are tidied and give the right action, and nothing runs unconfirmed. |
 
 ## Rules of the loop
 

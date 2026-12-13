@@ -593,6 +593,12 @@ pub enum Plan {
 }
 
 pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan {
+    plan_with(a, prefs, state, now, false)
+}
+
+/// `from_voice`: a word the recogniser got wrong must never act by itself, so everything that changes something asks,
+/// whatever the tool's "do it without asking" setting says. Read-only questions are answered at once.
+pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime, from_voice: bool) -> Plan {
     if let Some(why) = prefs.why_off(&a) {
         return Plan::Disabled(why.to_string());
     }
@@ -633,7 +639,7 @@ pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan
         let noun = if matches!(p.job.action, Action::Restart { .. }) { "restart" } else { "shutdown" };
         detail += &format!("\nThis replaces the {noun} planned for {}.", text::mid_sentence(&text::when_phrase(now, p.fire_at)));
     }
-    let ask = prefs.confirm_for(&a) == Confirm::Ask || !exact || matches!(a, Action::CloseApp { .. }); // stopping a program is never silent
+    let ask = prefs.confirm_for(&a) == Confirm::Ask || !exact || matches!(a, Action::CloseApp { .. }) || (from_voice && !matches!(a, Action::SystemInfo { .. })); // stopping a program is never silent
     Plan::Card { job, title, detail, ask }
 }
 
@@ -1588,6 +1594,24 @@ mod tests {
         let _ = fs::remove_file(&exe);
         assert!(code.is_some(), "the program should have stopped");
         assert!(close_app(&name, false).is_err_and(|e| e.text.ends_with("isn't running.")));
+    }
+
+    #[test]
+    fn voice_always_asks_even_when_a_tool_is_set_to_skip_confirmation() {
+        let (t, s) = (dt(13, 21, 40, 0), State::default());
+        let mut p = Prefs::default();
+        p.tools.power.confirm = Confirm::Allow;
+        p.tools.volume.confirm = Confirm::Allow;
+        let act = || Action::SetVolume { level: 30, when: When::default() };
+        let asks = |p: &Prefs, a: Action, voice: bool| match plan_with(a, p, &s, t, voice) {
+            Plan::Card { ask, .. } => ask,
+            _ => panic!("expected a card"),
+        };
+        assert!(!asks(&p, act(), false), "typed text keeps the user's setting");
+        assert!(asks(&p, act(), true), "voice asks anyway");
+        assert!(asks(&p, Action::Shutdown { when: When::default() }, true));
+        // a question is read-only: no card to confirm
+        assert!(!asks(&p, Action::SystemInfo { what: What::Memory, drive: None, count: None }, true));
     }
 
     #[test]

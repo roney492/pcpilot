@@ -340,6 +340,30 @@ Gate 'G16' 'Closing apps: asks first, refuses Windows own programs, stops only t
   if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
 }
 
+Gate 'G17' 'Voice text path: what a speech recogniser writes still gives the right action, and nothing runs unconfirmed' {
+  # Transcripts as Moonshine wrote them (digits, "4M", "sea drive", "p m"). --voice tidies them, then the normal parser and guards run.
+  $cases = @(
+    @{ say = 'Shut down my PC at 4M';                        heard = 'shut down my pc at 4';             action = 'shutdown';   at = '04:00'; none = @('in_minutes') },
+    @{ say = 'Shut down my PC at four M.';                   heard = 'shut down my pc at 4';             action = 'shutdown';   at = '04:00'; none = @('in_minutes') },
+    @{ say = 'restart in ten minutes';                       heard = 'restart in 10 minutes';            action = 'restart';    in_minutes = 10 },
+    @{ say = 'What is the sea drive usage?';                 heard = 'what is the c drive usage';        action = 'system_info'; drive = 'C' },
+    @{ say = 'Close Discord in ten minutes';                 heard = 'close discord in 10 minutes';      action = 'close_app';  in_minutes = 10 },
+    @{ say = 'Set the volume to forty five';                 heard = 'set the volume to 45';             action = 'set_volume'; level = 45 },
+    @{ say = 'turn off the computer at eleven thirty p m';   heard = 'turn off the computer at 11:30 pm'; action = 'shutdown';   at = '23:30' }
+  )
+  $bad = @()
+  foreach ($c in $cases) {
+    $r = Invoke-Pilot @('--run', $c.say, '--voice', '--json')
+    if (-not $r.J) { $bad += "[$($c.say)] no JSON: $($r.Out)"; continue }
+    if ("$($r.J.heard)" -ne $c.heard) { $bad += "[$($c.say)] heard '$($r.J.heard)', want '$($c.heard)'" }
+    if ($r.J.action.action -ne $c.action) { $bad += "[$($c.say)] action '$($r.J.action.action)', want '$($c.action)'" }
+    foreach ($f in 'at', 'in_minutes', 'drive', 'level') { if ($c.ContainsKey($f) -and "$($r.J.action.$f)" -ne "$($c[$f])") { $bad += "[$($c.say)] $f is '$($r.J.action.$f)', want '$($c[$f])'" } }
+    if ($c.none) { foreach ($f in $c.none) { if ($r.J.action.PSObject.Properties[$f]) { $bad += "[$($c.say)] must not have $f" } } }
+    if ($c.action -ne 'system_info' -and $r.J.executed -ne $false) { $bad += "[$($c.say)] ran without --yes" }
+  }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass "$($cases.Count) transcripts tidied and parsed; nothing ran without confirmation" }
+}
+
 # ---------- run ----------
 $started = Get-Date; $results = @()
 foreach ($g in $Gates) {
