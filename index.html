@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC Pilot: a copilot for Windows that works locally</title>
+<meta name="description" content="Tell your PC what to do, in plain words. Ask why your internet is slow or why an app crashed, or have it open apps, set the volume and schedule a shutdown. A small AI that runs on your own PC. Free and open source.">
+<meta name="theme-color" content="#0b1222">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="canonical" href="https://roney492.github.io/pcpilot/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PC Pilot: a copilot for Windows that works locally">
+<meta property="og:description" content="Tell your PC what to do, in plain words. A small AI on your own PC. Free and open source.">
+<meta property="og:url" content="https://roney492.github.io/pcpilot/">
+<meta property="og:image" content="https://roney492.github.io/pcpilot/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{
+  --bg:#0b1222; --panel:#0f1a31; --panel2:#13203b; --line:#22345a; --text:#eaf0fa; --muted:#a9b8d0;
+  --blue:#2da8ff; --teal:#22e0d0; --amber:#ffb020; --green:#34d399; --ink:#06121f;
+  --grad:linear-gradient(135deg,var(--blue),var(--teal));
+  --radius:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.6 "Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:
+  radial-gradient(900px 600px at 85% -10%,rgba(45,168,255,.22),transparent 60%),
+  radial-gradient(800px 600px at -10% 40%,rgba(34,224,208,.14),transparent 60%),
+  linear-gradient(180deg,#0b1222 0%,#0c1a35 60%,#0b1222 100%)}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--blue)}
+.wrap{width:min(1120px,92vw);margin:0 auto}
+.skip{position:absolute;left:-999px;top:8px;background:#fff;color:#000;padding:8px 14px;border-radius:8px;z-index:10}
+.skip:focus{left:8px}
+:focus-visible{outline:3px solid var(--teal);outline-offset:3px;border-radius:8px}
+
+/* header */
+header{padding:18px 0}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:flex;align-items:center;gap:12px;color:var(--text);text-decoration:none;font-weight:700;font-size:20px}
+.brand img{width:38px;height:38px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav a{color:var(--muted);text-decoration:none;padding:8px 12px;border-radius:10px;font-size:15px}
+nav a:hover{color:var(--text);background:rgba(255,255,255,.06)}
+@media(max-width:720px){nav .hide-s{display:none}}
+
+/* hero */
+.hero{display:grid;grid-template-columns:1.05fr 1fr;gap:48px;align-items:center;padding:42px 0 70px}
+@media(max-width:940px){.hero{grid-template-columns:1fr;gap:34px;padding-top:20px}}
+.pill{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line);background:rgba(34,224,208,.08);color:#b9f5ee;border-radius:999px;padding:6px 14px;font-size:14px;font-weight:600}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--teal);box-shadow:0 0 12px var(--teal)}
+h1{font-size:clamp(38px,6vw,66px);line-height:1.04;letter-spacing:-.02em;margin:18px 0 16px}
+.grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(18px,2.2vw,21px);color:var(--muted);max-width:34em;margin:0 0 26px}
+.cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;text-decoration:none;font-weight:700;border-radius:16px;padding:16px 26px;font-size:19px;transition:transform .15s,box-shadow .15s,background .15s}
+.btn.main{background:var(--grad);color:var(--ink);box-shadow:0 10px 34px rgba(45,168,255,.35),0 0 0 1px rgba(255,255,255,.12) inset;min-width:260px}
+.btn.main:hover{transform:translateY(-2px);box-shadow:0 14px 42px rgba(45,168,255,.5),0 0 0 1px rgba(255,255,255,.2) inset}
+.btn.main:active{transform:translateY(0)}
+.btn.ghost{color:var(--text);border:1px solid var(--line);background:rgba(255,255,255,.04);font-weight:600;font-size:17px;padding:15px 22px}
+.btn.ghost:hover{background:rgba(255,255,255,.09)}
+.btn svg{width:24px;height:24px;flex:none}
+.dl-meta{margin:12px 0 0;color:var(--muted);font-size:15px;min-height:1.6em}
+.dl-meta b{color:var(--text);font-weight:600}
+.notice{display:none;margin:14px 0 0;padding:12px 16px;border:1px solid #6b5420;background:rgba(255,176,32,.09);color:#ffd88a;border-radius:12px;font-size:15px}
+.trust{display:flex;flex-wrap:wrap;gap:10px 18px;margin:26px 0 0;padding:0;list-style:none;color:var(--muted);font-size:15px}
+.trust li::before{content:"✓";color:var(--green);font-weight:800;margin-right:8px}
+
+.stage{position:relative}
+.stage::before{content:"";position:absolute;inset:-8% -6%;background:radial-gradient(closest-side,rgba(45,168,255,.35),transparent 70%);filter:blur(30px);z-index:-1}
+.win{border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.12);box-shadow:0 30px 70px rgba(0,0,0,.55)}
+.win.back{animation:float 7s ease-in-out infinite}
+.win.front{position:absolute;width:56%;right:-3%;bottom:-9%;animation:float 7s ease-in-out -3.5s infinite}
+@keyframes float{50%{transform:translateY(-9px)}}
+@media(max-width:940px){.win.front{right:0;bottom:-6%}.stage{margin-bottom:34px}}
+
+/* sections */
+section{padding:64px 0}
+h2{font-size:clamp(28px,4vw,42px);line-height:1.12;letter-spacing:-.015em;margin:0 0 12px}
+.sub{color:var(--muted);max-width:38em;margin:0 0 34px;font-size:18px}
+.center{text-align:center}.center .sub{margin-left:auto;margin-right:auto}
+
+.say{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:0;padding:0;list-style:none}
+.say li{background:var(--panel);border:1px solid var(--line);padding:11px 18px;border-radius:999px;font-size:16px;color:var(--text)}
+.say li::before{content:"“";color:var(--teal);font-weight:800}
+.say li::after{content:"”";color:var(--teal);font-weight:800}
+
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:s;padding:0;list-style:none;margin:0}
+@media(max-width:860px){.steps{grid-template-columns:1fr}}
+.steps li{counter-increment:s;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:26px 24px;position:relative}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--grad);color:var(--ink);font-weight:800;font-size:20px;margin-bottom:14px}
+.steps h3{margin:0 0 6px;font-size:21px}
+.steps p{margin:0;color:var(--muted)}
+.callout{margin:22px auto 0;max-width:820px;border:1px solid var(--line);border-left:4px solid var(--amber);background:rgba(255,176,32,.06);border-radius:14px;padding:16px 20px;color:#f3e3bf;font-size:16px}
+.callout b{color:#fff}
+
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+@media(max-width:940px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:24px;transition:transform .2s,border-color .2s}
+.card:hover{transform:translateY(-4px);border-color:#2f4a80}
+.card .ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:rgba(45,168,255,.13);color:var(--teal);margin-bottom:14px}
+.card .ic svg{width:26px;height:26px}
+.card h3{margin:0 0 6px;font-size:20px}
+.card p{margin:0;color:var(--muted);font-size:16px}
+
+.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:22px}
+@media(max-width:760px){.shots{grid-template-columns:1fr}}
+figure{margin:0}
+figure figcaption{color:var(--muted);font-size:15px;margin-top:10px;text-align:center}
+
+.needs{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:center;margin:26px 0 0;padding:0;list-style:none;color:var(--muted);font-size:16px}
+.needs b{color:var(--text)}
+
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:0;margin:0 0 12px}
+summary{cursor:pointer;list-style:none;padding:18px 22px;font-weight:600;font-size:18px;display:flex;justify-content:space-between;gap:16px;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--teal);font-size:26px;line-height:1;transition:transform .2s}
+details[open] summary::after{transform:rotate(45deg)}
+details .a{padding:0 22px 20px;color:var(--muted)}
+details .a p{margin:0 0 10px}
+code{background:#0a1530;border:1px solid var(--line);border-radius:6px;padding:1px 7px;font:15px ui-monospace,Consolas,monospace;color:#cfe6ff}
+
+.final{margin:20px 0 0;border:1px solid var(--line);border-radius:28px;padding:54px 24px;text-align:center;background:radial-gradient(600px 300px at 50% 0,rgba(45,168,255,.22),transparent 70%),linear-gradient(180deg,var(--panel2),var(--panel))}
+.final .cta{justify-content:center}
+.final .sub{margin-left:auto;margin-right:auto}
+footer{padding:40px 0 60px;color:var(--muted);font-size:15px;text-align:center}
+footer a{color:var(--muted)}footer a:hover{color:var(--text)}
+footer .sep{margin:0 10px;opacity:.5}
+
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="img/logo.png" alt="" width="38" height="38"><span>PC Pilot</span></a>
+    <nav aria-label="Main">
+      <a class="hide-s" href="#how">How to get it</a>
+      <a class="hide-s" href="#features">What it does</a>
+      <a class="hide-s" href="#faq">Questions</a>
+      <a href="https://github.com/roney492/pcpilot">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap" id="top">
+  <div class="hero">
+    <div>
+      <span class="pill"><i></i>Early preview · free and open source</span>
+      <h1>Tell your PC what to do, <span class="grad">in plain words.</span></h1>
+      <p class="lead">PC Pilot is a copilot for Windows that works locally. Ask why your internet is slow or why an app crashed, or tell it to open an app, change the volume or schedule a shutdown. A small AI on your own PC does it, and it always asks first.</p>
+      <div class="cta">
+        <a class="btn main dl" id="dl" href="https://github.com/roney492/pcpilot/releases">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16"/></svg>
+          <span class="dl-label">Download for Windows</span>
+        </a>
+        <a class="btn ghost" href="https://github.com/roney492/pcpilot">View on GitHub</a>
+      </div>
+      <p class="dl-meta" id="dl-meta" aria-live="polite">One small file. No installer, no account.</p>
+      <p class="notice" id="notice" role="note">PC Pilot is made for Windows. You can still download it here and copy it to your Windows PC.</p>
+      <ul class="trust">
+        <li>No account</li><li>No telemetry</li><li>Asks before it acts</li><li>Free, Apache 2.0</li>
+      </ul>
+    </div>
+    <div class="stage" aria-hidden="false">
+      <div class="win back"><img src="img/memory.webp" width="1100" height="763" alt="PC Pilot answering what is using memory, with a bar for each program"></div>
+      <div class="win front"><img src="img/confirm.webp" width="900" height="624" alt="A confirm card in the light theme: Shut down this PC? with Yes and Cancel"></div>
+    </div>
+  </div>
+</div>
+
+<section id="say" aria-labelledby="say-h">
+  <div class="wrap center">
+    <h2 id="say-h">Just say it. Like you would to a person.</h2>
+    <p class="sub">No menus and no commands to learn. Type what you want and PC Pilot works out the rest.</p>
+    <ul class="say">
+      <li>why is my internet slow?</li>
+      <li>why did Chrome crash?</li>
+      <li>why did my PC restart by itself?</li>
+      <li>shut down my PC at 4am</li>
+      <li>open Spotify</li>
+      <li>set volume to 40</li>
+      <li>what's using so much memory?</li>
+      <li>restart in 30 minutes</li>
+      <li>how full is my C drive?</li>
+      <li>cancel that</li>
+    </ul>
+  </div>
+</section>
+
+<section id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <div class="center">
+      <h2 id="how-h">Up and running in three steps</h2>
+      <p class="sub">It is one file. There is nothing to install.</p>
+    </div>
+    <ol class="steps">
+      <li><h3>Download</h3><p>Press the button below. You get a single file called <code>pcpilot.exe</code>.</p></li>
+      <li><h3>Double-click it</h3><p>The first time, tick the things you want PC Pilot to be allowed to do. You can change this later in Settings.</p></li>
+      <li><h3>Get its brain, once</h3><p>Click <b>Download model</b> (about 1 GB, one time only). Then say what you want.</p></li>
+    </ol>
+    <div class="center" style="margin-top:34px">
+      <a class="btn main dl" href="https://github.com/roney492/pcpilot/releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16"/></svg>
+        <span class="dl-label">Download for Windows</span>
+      </a>
+    </div>
+    <div class="callout"><b>If Windows says "Windows protected your PC":</b> that notice can appear the first time you run a new program. Choose <b>More info</b>, then <b>Run anyway</b>. Every release shows the file's SHA-256, so you can check you have the real one.</div>
+    <ul class="needs">
+      <li><b>Windows</b>, 64-bit</li>
+      <li><b>CPU</b> from 2013 or newer (AVX2)</li>
+      <li><b>1.2 GB</b> free disk for the model</li>
+      <li><b>About 2 GB</b> of memory while it runs</li>
+    </ul>
+  </div>
+</section>
+
+<section id="features" aria-labelledby="f-h">
+  <div class="wrap">
+    <div class="center">
+      <h2 id="f-h">What it can do for you</h2>
+      <p class="sub">A short list of things, done properly. Nothing else exists, so there is nothing to worry about.</p>
+    </div>
+    <div class="grid">
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg></div><h3>Fix the internet mystery</h3><p>"Why is my internet slow?" It checks your Wi-Fi signal, your router and your provider, and says where the problem is.</p></article>
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3zM12 10v5M12 17.5v.5"/></svg></div><h3>Explain crashes and restarts</h3><p>"Why did my PC restart by itself?" It reads Windows' own history and tells you when, how often, and what it usually means.</p></article>
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg></div><h3>Open and close apps</h3><p>"Open Spotify." "Open youtube.com." Closing an app always asks first, and it will never close Windows itself.</p></article>
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></div><h3>Do it later</h3><p>"Shut down at 4am." "Restart in 30 minutes." You see the exact time, and you can cancel any time.</p></article>
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h4l5 4v-13l-5 4H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg></div><h3>Volume and system info</h3><p>Set the volume, or ask about disk space, memory, battery and when the PC last started.</p></article>
+      <article class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/></svg></div><h3>A button that follows you</h3><p>A small round button floats over your other windows. Click it to open PC Pilot, or drag it anywhere you like.</p></article>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="safe-h">
+  <div class="wrap">
+    <div class="center">
+      <h2 id="safe-h">You stay in control</h2>
+      <p class="sub">PC Pilot is built so it cannot surprise you.</p>
+    </div>
+    <div class="grid">
+      <article class="card"><h3>It asks first</h3><p>Every change shows a plain card with the real time, like "Shut down this PC? Tomorrow at 04:00". Nothing happens until you say Yes.</p></article>
+      <article class="card"><h3>It runs on your PC</h3><p>The AI lives on your computer and what you type stays there. The internet is used once to download the model, and for the checks when you ask about your connection.</p></article>
+      <article class="card"><h3>You pick the tools</h3><p>On first run you choose what it may do, and you can switch each thing off. It never asks for admin rights.</p></article>
+    </div>
+    <div class="shots" style="margin-top:34px">
+      <figure><div class="win"><img src="img/firstrun.webp" width="900" height="624" alt="The first-run screen: choose which things PC Pilot may do"></div><figcaption>First run: you choose what it may do.</figcaption></figure>
+      <figure><div class="win"><img src="img/empty.webp" width="900" height="624" alt="A new chat with ideas to try"></div><figcaption>A fresh chat, with ideas to try. Screenshots use sample data.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="faq" aria-labelledby="faq-h">
+  <div class="wrap" style="max-width:820px">
+    <div class="center"><h2 id="faq-h">Questions</h2><p class="sub">The things people ask first.</p></div>
+    <details><summary>Is it really free?</summary><div class="a"><p>Yes. PC Pilot is free and open source under the Apache 2.0 licence. There is no account, no subscription and no telemetry.</p></div></details>
+    <details><summary>Windows says "Windows protected your PC". What do I do?</summary><div class="a"><p>Windows shows this for programs it has not seen many times. Choose <b>More info</b>, then <b>Run anyway</b>. To be sure the file is the real one, compare its SHA-256 with the one listed on the release page.</p></div></details>
+    <details><summary>What is the model download?</summary><div class="a"><p>The AI itself is a small file of about 1 GB. PC Pilot downloads it once, the first time you ask, and keeps it on your PC. After that it runs on your own computer.</p></div></details>
+    <details><summary>Does it send my data anywhere?</summary><div class="a"><p>What you type stays on your PC. The internet is used to download the model, and when you ask about your connection, when PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.</p></div></details>
+    <details><summary>Can it do something I did not ask for?</summary><div class="a"><p>No. It can only pick from a short list of things (power, open and close apps, open websites, volume, do it later, and read-only system questions), and every change asks you first. There is no way to ask it to delete, install or send anything.</p></div></details>
+    <details><summary>How do I remove it?</summary><div class="a"><p>Right-click its icon in the system tray and choose <b>Quit PC Pilot</b>, then delete <code>pcpilot.exe</code>. To remove its chat history and the model as well, delete the folder <code>%LOCALAPPDATA%\pcpilot</code>.</p></div></details>
+    <details><summary>Where can I report a problem or see how it works?</summary><div class="a"><p>On <a href="https://github.com/roney492/pcpilot">GitHub</a>. You can read all of the code there, and open an issue if something is not right.</p></div></details>
+  </div>
+</section>
+
+<section aria-labelledby="go-h">
+  <div class="wrap">
+    <div class="final">
+      <h2 id="go-h">Try PC Pilot</h2>
+      <p class="sub" style="margin-bottom:28px">One small file. Free. It asks before it does anything.</p>
+      <div class="cta">
+        <a class="btn main dl" href="https://github.com/roney492/pcpilot/releases">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16"/></svg>
+          <span class="dl-label">Download for Windows</span>
+        </a>
+      </div>
+      <p class="dl-meta dl-meta2" style="text-align:center"></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>PC Pilot · by Roney Dsilva · <a href="https://github.com/roney492/pcpilot/blob/main/LICENSE">Apache 2.0</a>
+    <span class="sep">|</span><a href="https://github.com/roney492/pcpilot">GitHub</a>
+    <span class="sep">|</span><a href="https://github.com/roney492/pcpilot/releases">All releases</a>
+    <span class="sep">|</span><a href="https://github.com/roney492/pcpilot/issues">Report a problem</a></p>
+  </div>
+</footer>
+
+<script>
+// The download buttons point at the newest release's pcpilot.exe. GitHub's "latest" link skips pre-releases, so ask its API
+// for the list instead. If that fails (offline, rate limit) the buttons keep their plain link to the Releases page.
+(function () {
+  var REPO = "roney492/pcpilot";
+  if (!/Windows/i.test(navigator.userAgent)) document.getElementById("notice").style.display = "block";
+  fetch("https://api.github.com/repos/" + REPO + "/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } })
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (list) {
+      var rel = list.filter(function (r) { return !r.draft; })[0];
+      var exe = rel && rel.assets.filter(function (a) { return a.name === "pcpilot.exe"; })[0];
+      if (!exe) return;
+      var mb = (exe.size / 1048576).toFixed(1), day = new Date(rel.published_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+      var note = "<b>" + rel.tag_name + "</b>" + (rel.prerelease ? " (early preview)" : "") + " · " + mb + " MB · " + day + " · <a href=\"" + rel.html_url + "\">release notes and SHA-256</a>";
+      document.querySelectorAll("a.dl").forEach(function (a) { a.href = exe.browser_download_url; a.setAttribute("download", ""); });
+      document.getElementById("dl-meta").innerHTML = note;
+      document.querySelectorAll(".dl-meta2").forEach(function (p) { p.innerHTML = note; });
+    })
+    .catch(function () { /* the Releases page link stays */ });
+})();
+</script>
+</body>
+</html>
