@@ -5,6 +5,7 @@ mod actions;
 mod download;
 mod llm;
 mod text;
+mod tray;
 mod ui;
 
 use actions::*;
@@ -291,6 +292,9 @@ struct Shot {
 static EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 fn gui(shot: Option<Shot>) {
+    if shot.is_none() && tray::another_is_running(&data_dir()) {
+        return; // it came forward instead
+    }
     let size = shot.as_ref().map_or((980.0, 680.0), |s| s.size);
     let viewport = ViewportBuilder::default().with_title(ui::WINDOW_TITLE).with_inner_size([size.0, size.1]).with_min_inner_size([720.0, 520.0]).with_icon(window_icon());
     let mut opts = eframe::NativeOptions { viewport, ..Default::default() };
@@ -307,52 +311,10 @@ fn gui(shot: Option<Shot>) {
     }
 }
 
-/// 64 px window icon: the PC Pilot mark (same drawing as `ui::mark`), rendered here with 3x3 supersampling.
+/// The window and taskbar icon: the PC Pilot mark, drawn by res/make_icon.py.
 fn window_icon() -> IconData {
-    let n = 64usize;
-    let mut px = vec![0u8; n * n * 4];
-    type P = (f32, f32);
-    let tri = |p: P, a: P, b: P, c: P| {
-        let s = |p1: P, p2: P, p3: P| (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1);
-        let (d1, d2, d3) = (s(p, a, b), s(p, b, c), s(p, c, a));
-        !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
-    };
-    let dash = |p: P, x0: f32, x1: f32, y: f32| p.0 >= x0 && p.0 <= x1 && (p.1 - y).abs() <= 0.025;
-    let ink = [4.0f32, 16.0, 31.0];
-    for y in 0..n {
-        for x in 0..n {
-            let (mut acc, mut cover) = ([0.0f32; 3], 0.0f32);
-            for sy in 0..3 {
-                for sx in 0..3 {
-                    let p: P = ((x as f32 + (sx as f32 + 0.5) / 3.0) / n as f32, (y as f32 + (sy as f32 + 0.5) / 3.0) / n as f32);
-                    let (cx, cy) = ((p.0 - 0.5).abs() - 0.24, (p.1 - 0.5).abs() - 0.24);
-                    if cx.max(0.0).hypot(cy.max(0.0)) + cx.max(cy).min(0.0) > 0.26 {
-                        continue; // outside the rounded tile
-                    }
-                    let mut c = [45.0 + (34.0 - 45.0) * p.0, 168.0 + (224.0 - 168.0) * p.0, 255.0 + (208.0 - 255.0) * p.0]; // #2DA8FF to #22E0D0
-                    let a = if tri(p, (0.80, 0.20), (0.19, 0.50), (0.43, 0.58)) {
-                        1.0
-                    } else if tri(p, (0.80, 0.20), (0.43, 0.58), (0.52, 0.83)) {
-                        0.78
-                    } else if dash(p, 0.13, 0.27, 0.70) || dash(p, 0.19, 0.31, 0.80) {
-                        0.5
-                    } else {
-                        0.0
-                    };
-                    for i in 0..3 {
-                        c[i] += (ink[i] - c[i]) * a;
-                        acc[i] += c[i];
-                    }
-                    cover += 1.0;
-                }
-            }
-            if cover > 0.0 {
-                let o = (y * n + x) * 4;
-                px[o..o + 4].copy_from_slice(&[(acc[0] / cover) as u8, (acc[1] / cover) as u8, (acc[2] / cover) as u8, (cover / 9.0 * 255.0) as u8]);
-            }
-        }
-    }
-    IconData { rgba: px, width: n as u32, height: n as u32 }
+    let img = image::load_from_memory_with_format(include_bytes!("../res/icon-128.png"), image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_default();
+    IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -432,6 +394,8 @@ struct App {
     all_secs: f32,
     ui_secs: f32,
     ctx: Context,
+    tray: Option<tray::Tray>,
+    quitting: bool,
 }
 
 impl App {
@@ -482,7 +446,12 @@ impl App {
             all_secs: 0.0,
             ui_secs: 0.0,
             ctx: ctx.clone(),
+            tray: None,
+            quitting: false,
         };
+        if app.persist {
+            app.tray = tray::start(&ctx); // no tray icon for screenshot scenes
+        }
         if !app.prefs.first_run_done {
             app.screen = Screen::FirstRun;
         }
@@ -1064,6 +1033,15 @@ impl eframe::App for App {
         let t_start = std::time::Instant::now();
         let ctx = root.ctx().clone();
         self.retheme(false);
+        if let Some(Ok(tray::Cmd::Quit)) = self.tray.as_ref().map(|t| t.rx.try_recv()) {
+            self.quitting = true;
+            self.tray = None; // takes the icon out of the tray
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.tray.is_some() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose); // the X hides the window; the tray keeps PC Pilot running
+            tray::hide_own();
+        }
         ui::track_keyboard(&ctx);
         if self.bar_dark != Some(self.pal.dark) && ui::style_title_bar(&self.pal) {
             self.bar_dark = Some(self.pal.dark); // retried each frame until the window exists

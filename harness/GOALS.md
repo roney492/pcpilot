@@ -21,7 +21,8 @@ Every sentence below is a goal, and every goal has a gate in `verify.ps1` that c
 | G12 | In the real window: first run, Start, ask, confirm, Yes, Cancel, Settings, and a restart that keeps history (`-Gui`). |
 | G13 | In the real window: every control has an accessible name, and every visible label is capitalised (`-Gui`). |
 | G14 | In the real window: buttons visibly animate on hover, and Yes and Cancel share a size (`-Gui`). |
-| G15 | Nothing is left behind: no processes, no scheduled tasks. |
+| G15 | Nothing is left behind by the gate: no processes it started, no scheduled tasks. |
+| G16 | Closing apps asks first, refuses Windows' own programs and PC Pilot itself, stops only the program named (a throwaway copy of cmd.exe the gate starts), and honours the Settings switch. |
 
 ## Rules of the loop
 

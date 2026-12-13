@@ -101,6 +101,8 @@ pub enum Action {
     Restart { #[serde(flatten)] when: When },
     Sleep { #[serde(flatten)] when: When },
     LaunchApp { app: String, #[serde(flatten)] when: When },
+    /// Stops a running program by name. Always asks first.
+    CloseApp { app: String, #[serde(flatten)] when: When },
     OpenUrl { url: String, #[serde(flatten)] when: When },
     SetVolume { level: u8, #[serde(flatten)] when: When },
     SystemInfo {
@@ -119,7 +121,7 @@ impl Action {
     fn when(&self) -> Option<&When> {
         match self {
             Action::Shutdown { when } | Action::Restart { when } | Action::Sleep { when } => Some(when),
-            Action::LaunchApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
+            Action::LaunchApp { when, .. } | Action::CloseApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
             _ => None,
         }
     }
@@ -170,6 +172,13 @@ pub struct Tools {
     pub schedule: ToolPref,
     #[serde(default = "info_default")]
     pub system_info: ToolPref,
+    /// Added in 0.2.0: older prefs files get it switched on. It always asks, whatever `confirm` says.
+    #[serde(default = "close_default")]
+    pub close_app: ToolPref,
+}
+
+fn close_default() -> ToolPref {
+    ToolPref { enabled: true, confirm: Confirm::Ask }
 }
 
 fn info_default() -> ToolPref {
@@ -193,7 +202,7 @@ impl Default for Prefs {
             schema: 1,
             first_run_done: false,
             model_path: None,
-            tools: Tools { power: on, launch_app: on, open_url: on, volume: on, schedule: on, system_info: info_default() },
+            tools: Tools { power: on, launch_app: on, open_url: on, volume: on, schedule: on, system_info: info_default(), close_app: close_default() },
             theme: ThemePref::System,
         }
     }
@@ -230,6 +239,7 @@ impl Prefs {
         match a {
             Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. } => Some(&t.power),
             Action::LaunchApp { .. } => Some(&t.launch_app),
+            Action::CloseApp { .. } => Some(&t.close_app),
             Action::OpenUrl { .. } => Some(&t.open_url),
             Action::SetVolume { .. } => Some(&t.volume),
             Action::SystemInfo { .. } => Some(&t.system_info),
@@ -243,6 +253,7 @@ impl Prefs {
         let tool = match a {
             Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. } => (!t.power.enabled).then_some("Power actions are turned off in Settings."),
             Action::LaunchApp { .. } => (!t.launch_app.enabled).then_some("Opening apps is turned off in Settings."),
+            Action::CloseApp { .. } => (!t.close_app.enabled).then_some("Closing apps is turned off in Settings."),
             Action::OpenUrl { .. } => (!t.open_url.enabled).then_some("Opening websites is turned off in Settings."),
             Action::SetVolume { .. } => (!t.volume.enabled).then_some("Changing the volume is turned off in Settings."),
             Action::SystemInfo { .. } => (!t.system_info.enabled).then_some("System info is turned off in Settings."),
@@ -268,6 +279,8 @@ restart ::= "{\"action\":\"restart\"" when "}"
 sleep ::= "{\"action\":\"sleep\"" when "}"
 "#;
 const G_LAUNCH: &str = r#"launch ::= "{\"action\":\"launch_app\",\"app\":\"" [a-zA-Z0-9 .'+&-]{1,40} "\"" when "}"
+"#;
+const G_CLOSE: &str = r#"close ::= "{\"action\":\"close_app\",\"app\":\"" [a-zA-Z0-9 .'+&-]{1,40} "\"" when "}"
 "#;
 const G_URL: &str = r#"url ::= "{\"action\":\"open_url\",\"url\":\"https://" [a-zA-Z0-9./?=&_%-]{1,80} "\"" when "}"
 "#;
@@ -299,6 +312,7 @@ pub fn build_grammar(p: &Prefs) -> String {
     };
     add(t.power.enabled, &["shutdown", "restart", "sleep"], G_POWER);
     add(t.launch_app.enabled, &["launch"], G_LAUNCH);
+    add(t.close_app.enabled, &["close"], G_CLOSE);
     add(t.open_url.enabled, &["url"], G_URL);
     add(t.volume.enabled, &["volume"], G_VOLUME);
     add(t.system_info.enabled, &["info"], G_INFO);
@@ -382,6 +396,7 @@ fn short(a: &Action) -> String {
         Action::Restart { .. } => "restart".into(),
         Action::Sleep { .. } => "put this PC to sleep".into(),
         Action::LaunchApp { app, .. } => format!("open {app}"),
+        Action::CloseApp { app, .. } => format!("close {}", friendly_name(app)),
         Action::OpenUrl { url, .. } => format!("open {}", url_host(url).unwrap_or("a website")),
         Action::SetVolume { level, .. } => format!("set the volume to {level}%"),
         _ => String::new(),
@@ -395,6 +410,7 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
         Action::Restart { .. } => "Restart this PC?".into(),
         Action::Sleep { .. } => "Put this PC to sleep?".into(),
         Action::LaunchApp { app, .. } => format!("Open {app}?"),
+        Action::CloseApp { app, .. } => format!("Close {}?", friendly_name(app)),
         Action::OpenUrl { url, .. } => format!("Open {}?", url_host(url).unwrap_or("this website")),
         Action::SetVolume { level, .. } => format!("Set the volume to {level}%?"),
         Action::SystemInfo { what, drive, .. } => match what {
@@ -411,6 +427,7 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
             Action::Shutdown { .. } | Action::Restart { .. } => "It starts in 30 seconds, and you can cancel before then.".into(),
             Action::Sleep { .. } => "Your open work stays as it is.".into(),
             Action::LaunchApp { .. } => "This opens an app that is already installed.".into(),
+            Action::CloseApp { .. } => "This stops it right away. Unsaved work in it will be lost.".into(),
             Action::OpenUrl { .. } => "This opens in your browser.".into(),
             Action::SetVolume { .. } => "This changes the speaker volume.".into(),
             _ => "This only reads information. Nothing is changed.".into(),
@@ -430,6 +447,7 @@ fn none_message(say: &str, p: &Prefs) -> String {
         _ => {}
     }
     if p.tools.volume.enabled { can.push("change the volume"); }
+    if p.tools.close_app.enabled { can.push("close running apps"); }
     if p.tools.system_info.enabled { can.push("check things like disk space and memory"); }
     let can = match can.len() {
         0 => String::new(),
@@ -590,6 +608,10 @@ pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan
                 exact = ex;
             }
         },
+        Action::CloseApp { app, .. } => match find_running(app) {
+            Err(why) => return Plan::Reply(why),
+            Ok(r) => *app = r.base, // the real program name, so the card says what will stop
+        },
         Action::OpenUrl { url, .. } => {
             if url_host(url).is_none() {
                 return Plan::Reply("I can only open web addresses that start with https://.".into());
@@ -611,7 +633,7 @@ pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan
         let noun = if matches!(p.job.action, Action::Restart { .. }) { "restart" } else { "shutdown" };
         detail += &format!("\nThis replaces the {noun} planned for {}.", text::mid_sentence(&text::when_phrase(now, p.fire_at)));
     }
-    let ask = prefs.confirm_for(&a) == Confirm::Ask || !exact;
+    let ask = prefs.confirm_for(&a) == Confirm::Ask || !exact || matches!(a, Action::CloseApp { .. }); // stopping a program is never silent
     Plan::Card { job, title, detail, ask }
 }
 
@@ -698,6 +720,7 @@ fn run_now(a: &Action) -> Result<String, ExecErr> {
             run("explorer.exe", &[&format!("shell:AppsFolder\\{id}")]).map_err(|e| ExecErr::failed(&e))?;
             Ok(format!("Done. Opening {name}."))
         }
+        Action::CloseApp { app, .. } => close_app(app, dry_run()),
         Action::OpenUrl { url, .. } => {
             let host = url_host(url).ok_or_else(|| ExecErr::say("I can only open web addresses that start with https://."))?;
             run("explorer.exe", &[url]).map_err(|e| ExecErr::failed(&e))?;
@@ -855,6 +878,120 @@ pub fn volume(set: Option<u8>) -> Result<u8, String> {
         })();
         CoUninitialize();
         r.map_err(|e| e.to_string())
+    }
+}
+
+// ---------- Windows: stopping a program ----------
+
+/// Programs Windows needs, and this app itself. Never stopped, whatever the model or a schedule says.
+const PROTECTED: &[&str] = &[
+    "system", "system idle process", "registry", "memory compression", "memcompression", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
+    "svchost", "fontdrvhost", "dwm", "explorer", "sihost", "ctfmon", "taskhostw", "runtimebroker", "searchhost", "searchindexer", "startmenuexperiencehost",
+    "shellexperiencehost", "textinputhost", "spoolsv", "audiodg", "conhost", "wudfhost", "dllhost", "dashost", "msmpeng", "nissrv", "securityhealthservice",
+    "securityhealthsystray", "logonui", "lockapp", "pcpilot",
+];
+
+/// What people say, to the program's real name.
+const ALIASES: &[(&str, &str)] = &[
+    ("google chrome", "chrome"), ("microsoft edge", "msedge"), ("edge", "msedge"), ("vs code", "code"), ("vscode", "code"), ("visual studio code", "code"),
+    ("word", "winword"), ("microsoft word", "winword"), ("powerpoint", "powerpnt"), ("microsoft powerpoint", "powerpnt"), ("microsoft excel", "excel"),
+    ("paint", "mspaint"), ("calculator", "calculatorapp"), ("terminal", "windowsterminal"), ("windows terminal", "windowsterminal"),
+    ("command prompt", "cmd"), ("task manager", "taskmgr"), ("windows explorer", "explorer"), ("file explorer", "explorer"), ("teams", "ms-teams"), ("microsoft teams", "ms-teams"),
+];
+
+pub struct Running {
+    /// The real program name, lower case, without ".exe".
+    pub base: String,
+    pub pids: Vec<u32>,
+}
+
+/// (process id, lower-case name without ".exe") for every process we can list.
+fn processes() -> Vec<(u32, String)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut out = vec![];
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut pe).is_ok();
+        while ok {
+            let n = pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len());
+            let exe = String::from_utf16_lossy(&pe.szExeFile[..n]).to_lowercase();
+            out.push((pe.th32ProcessID, exe.strip_suffix(".exe").unwrap_or(&exe).to_string()));
+            ok = Process32NextW(snap, &mut pe).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+/// Which running program the user means. Err is a sentence to show. It runs when planning and again when stopping,
+/// so a scheduled close checks again, and a protected program is refused on both paths.
+pub fn find_running(query: &str) -> Result<Running, String> {
+    resolve_running(query, &processes(), std::process::id())
+}
+
+fn resolve_running(query: &str, procs: &[(u32, String)], own_pid: u32) -> Result<Running, String> {
+    let q = query.trim().to_lowercase();
+    let q = q.strip_suffix(".exe").unwrap_or(&q).trim();
+    let q = q.strip_prefix("the ").unwrap_or(q);
+    let q = ALIASES.iter().find(|(k, _)| *k == q).map_or(q, |(_, real)| real);
+    if q.is_empty() {
+        return Err("Tell me which app to close.".into());
+    }
+    let mut names: Vec<&str> = procs.iter().map(|p| p.1.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let exact = names.contains(&q);
+    let base = if exact {
+        q.to_string()
+    } else {
+        // A partial name only ever picks one unprotected program ("spot" is Spotify), never a guess between several.
+        let fuzzy: Vec<&str> = names.iter().copied().filter(|n| !PROTECTED.contains(n) && ((q.len() >= 3 && n.starts_with(q)) || (q.len() >= 4 && n.contains(q)))).collect();
+        match fuzzy[..] {
+            [one] => one.to_string(),
+            [] => return Err(format!("{} isn't running.", friendly_name(q))),
+            _ => {
+                let list: Vec<String> = fuzzy.iter().take(4).map(|n| friendly_name(n)).collect();
+                return Err(format!("More than one program matches. Did you mean {}?", list.join(", ")));
+            }
+        }
+    };
+    if base == "pcpilot" {
+        return Err("I can't close PC Pilot, because that would close me.".into());
+    }
+    if PROTECTED.contains(&base.as_str()) {
+        return Err(format!("I won't close {}. This PC needs it to keep working.", friendly_name(&base)));
+    }
+    let pids: Vec<u32> = procs.iter().filter(|p| p.1 == base && p.0 != own_pid).map(|p| p.0).collect();
+    if pids.is_empty() { Err(format!("{} isn't running.", friendly_name(&base))) } else { Ok(Running { base, pids }) }
+}
+
+/// Stops every process of one program. TerminateProcess on ids we listed ourselves: no shell and no model text on a command line.
+fn close_app(app: &str, dry: bool) -> Result<String, ExecErr> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    let r = find_running(app).map_err(ExecErr::say)?;
+    let name = friendly_name(&r.base);
+    if dry {
+        log(&format!("DRY RUN: stop {} ({} processes)", r.base, r.pids.len()));
+        return Ok(format!("Done. Closed {name}."));
+    }
+    let mut stopped = 0;
+    for pid in &r.pids {
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
+                if TerminateProcess(h, 1).is_ok() {
+                    stopped += 1;
+                }
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    match stopped {
+        0 => Err(ExecErr::failed(&format!("could not stop {}", r.base))),
+        n if n < r.pids.len() => Ok(format!("Done. Closed {name}, though {} of its processes wouldn't stop.", r.pids.len() - n)),
+        _ => Ok(format!("Done. Closed {name}.")),
     }
 }
 
@@ -1098,14 +1235,15 @@ mod tests {
     fn disabled_tool_is_explained_and_refused() {
         // The model now sees every tool, so it can name one that is off. The app then explains instead of acting.
         let all = build_grammar(&Prefs::default());
-        assert!(all.contains("shutdown") && all.contains("launch_app") && all.contains("open_url") && all.contains("set_volume") && all.contains("system_info"));
+        assert!(all.contains("close_app") && all.contains("shutdown") && all.contains("launch_app") && all.contains("open_url") && all.contains("set_volume") && all.contains("system_info"));
         let (t, s) = (dt(13, 21, 40, 0), State::default());
-        let cases: [(Action, fn(&mut Prefs), &str); 6] = [
+        let cases: [(Action, fn(&mut Prefs), &str); 7] = [
             (Action::Shutdown { when: When::default() }, |p| p.tools.power.enabled = false, "Power actions are turned off in Settings."),
             (Action::LaunchApp { app: "Notepad".into(), when: When::default() }, |p| p.tools.launch_app.enabled = false, "Opening apps is turned off in Settings."),
             (Action::OpenUrl { url: "https://bbc.com".into(), when: When::default() }, |p| p.tools.open_url.enabled = false, "Opening websites is turned off in Settings."),
             (Action::SetVolume { level: 40, when: When::default() }, |p| p.tools.volume.enabled = false, "Changing the volume is turned off in Settings."),
             (Action::SystemInfo { what: What::Memory, drive: None, count: None }, |p| p.tools.system_info.enabled = false, "System info is turned off in Settings."),
+            (Action::CloseApp { app: "Notepad".into(), when: When::default() }, |p| p.tools.close_app.enabled = false, "Closing apps is turned off in Settings."),
             (Action::Restart { when: at("04:00") }, |p| p.tools.schedule.enabled = false, "Scheduling is turned off in Settings."),
         ];
         for (action, turn_off, message) in cases {
@@ -1188,8 +1326,9 @@ mod tests {
         off.tools.open_url.enabled = false;
         off.tools.volume.enabled = false;
         off.tools.system_info.enabled = false;
+        off.tools.close_app.enabled = false;
         off.tools.schedule.enabled = false;
-        for a in [Action::Shutdown { when: When::default() }, Action::LaunchApp { app: "x".into(), when: When::default() }, Action::OpenUrl { url: "https://a.b".into(), when: When::default() }, Action::SetVolume { level: 1, when: When::default() }, Action::SystemInfo { what: What::Memory, drive: None, count: None }, Action::Cancel] {
+        for a in [Action::CloseApp { app: "x".into(), when: When::default() }, Action::Shutdown { when: When::default() }, Action::LaunchApp { app: "x".into(), when: When::default() }, Action::OpenUrl { url: "https://a.b".into(), when: When::default() }, Action::SetVolume { level: 1, when: When::default() }, Action::SystemInfo { what: What::Memory, drive: None, count: None }, Action::Cancel] {
             if let Plan::Disabled(m) = plan(a, &off, &st, t) {
                 caps(&m);
             }
@@ -1380,5 +1519,85 @@ mod tests {
         let n = cancel_all(&mut st);
         assert_eq!(n, 1);
         assert!(run("shutdown", &["/a"]).is_err(), "nothing should be left to abort"); // /a fails when no shutdown is pending
+    }
+
+    fn procs(list: &[(u32, &str)]) -> Vec<(u32, String)> {
+        list.iter().map(|(p, n)| (*p, n.to_string())).collect()
+    }
+
+    #[test]
+    fn close_app_finds_the_program_and_refuses_the_ones_windows_needs() {
+        let ps = procs(&[(4, "system"), (10, "chrome"), (11, "chrome"), (12, "spotify"), (13, "explorer"), (14, "svchost"), (15, "msedge"), (16, "msedgewebview2"), (17, "pcpilot"), (18, "notepad"), (19, "notepad++")]);
+        let ok = |q: &str| resolve_running(q, &ps, 999).map(|r| (r.base, r.pids.len()));
+        assert_eq!(ok("Chrome"), Ok(("chrome".into(), 2)));
+        assert_eq!(ok("the chrome.exe"), Ok(("chrome".into(), 2)));
+        assert_eq!(ok("Google Chrome"), Ok(("chrome".into(), 2)));
+        assert_eq!(ok("edge"), Ok(("msedge".into(), 1)));
+        assert_eq!(ok("spot"), Ok(("spotify".into(), 1))); // a unique start of a name
+        assert_eq!(ok("notepad"), Ok(("notepad".into(), 1))); // exact wins over notepad++
+        assert_eq!(ok("zoom"), Err("Zoom isn't running.".into()));
+        assert!(ok("msedg").is_err_and(|e| e.starts_with("More than one program matches"))); // never a guess between several
+        assert_eq!(ok(""), Err("Tell me which app to close.".into()));
+        // Windows' own programs and this app: refused by name, and never reached by a partial name
+        for q in ["explorer", "svchost", "system", "Windows Explorer.exe", "csrss"] {
+            assert!(ok(q).is_err(), "{q} must not be closable");
+        }
+        assert!(ok("explorer").is_err_and(|e| e == "I won't close Windows Explorer. This PC needs it to keep working."));
+        assert!(ok("sys").is_err_and(|e| e.ends_with("isn't running."))); // "sys" must not reach "system"
+        assert!(ok("pcpilot").is_err_and(|e| e.contains("would close me")));
+        // this process is never in the list of ids to stop
+        assert!(resolve_running("pcpilot2", &procs(&[(5, "pcpilot2")]), 5).is_err());
+    }
+
+    /// A real program of our own (a copy of cmd.exe with a made-up name, kept waiting on its input) is stopped, and nothing else is.
+    #[test]
+    fn close_app_stops_only_the_named_program() {
+        use std::process::Stdio;
+        let name = format!("pcptest{}", std::process::id());
+        let exe = std::env::temp_dir().join(format!("{name}.exe"));
+        fs::copy(r"C:\Windows\System32\cmd.exe", &exe).expect("copy cmd");
+        // stdin stays open (piped, never closed), so cmd keeps waiting for a command
+        let mut child = Command::new(&exe).args(["/q", "/k"]).stdin(Stdio::piped()).stdout(Stdio::null()).creation_flags(0x0800_0000).spawn().expect("start the test program");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let (t, s, p) = (dt(13, 21, 40, 0), State::default(), Prefs::default());
+        // a dry run finds it, says it closed it, and leaves it running
+        assert!(close_app(&name, true).is_ok_and(|m| m.starts_with("Done. Closed")));
+        assert!(child.try_wait().unwrap().is_none(), "a dry run must not stop anything");
+        // the card always asks, even when the tool is set to "do it without asking"
+        let mut allow = p.clone();
+        allow.tools.close_app.confirm = Confirm::Allow;
+        match plan(Action::CloseApp { app: name.clone(), when: When::default() }, &allow, &s, t) {
+            Plan::Card { ask, title, detail, .. } => {
+                assert!(ask);
+                assert_eq!(title, format!("Close {}?", text::capitalise_first(&name)));
+                assert!(detail.contains("Unsaved work in it will be lost."));
+            }
+            _ => panic!("expected a card"),
+        }
+        // the real thing
+        assert!(close_app(&name, false).is_ok_and(|m| m.starts_with("Done. Closed")));
+        let mut code = None;
+        for _ in 0..50 {
+            if let Some(c) = child.try_wait().unwrap() {
+                code = Some(c);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = fs::remove_file(&exe);
+        assert!(code.is_some(), "the program should have stopped");
+        assert!(close_app(&name, false).is_err_and(|e| e.text.ends_with("isn't running.")));
+    }
+
+    #[test]
+    fn close_app_prefs_load_from_an_older_file() {
+        // a prefs.json from before this tool existed still loads, with the tool on
+        let mut v = serde_json::to_value(Prefs::default()).unwrap();
+        v["tools"].as_object_mut().unwrap().remove("close_app");
+        let p: Prefs = serde_json::from_value(v).unwrap();
+        assert!(p.tools.close_app.enabled && p.tools.close_app.confirm == Confirm::Ask);
+        let a: Action = serde_json::from_str(r#"{"action":"close_app","app":"Chrome","in_minutes":5}"#).unwrap();
+        assert_eq!(a, Action::CloseApp { app: "Chrome".into(), when: mins(5) });
     }
 }

@@ -50,6 +50,7 @@
 | `restart in 30 minutes` | asks, then schedules a restart |
 | `put the PC to sleep` | sleeps it |
 | `open Spotify` | starts an installed app |
+| `close Spotify` | asks, then stops that program (unsaved work in it is lost) |
 | `open youtube.com` | opens the page in your browser |
 | `set volume to 40` | sets the speaker volume |
 | `cancel that` | cancels the pending action |
@@ -100,8 +101,9 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Safe by design
 
-- **Short whitelist.** Power, open apps, open websites, volume, "do it later", and read-only system info. Nothing else exists. There is no way to ask it to delete, install or send anything.
+- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info. Nothing else exists. There is no way to ask it to delete, install or send anything.
 - **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
+- **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
 - **No admin rights, ever.** If Windows shows an admin prompt, it isn't from PC Pilot.
@@ -109,11 +111,13 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Get started
 
-You need Windows 10 or 11 (64-bit), a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
+You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit, a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
 
 1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
 2. Double-click it. On first run, tick the things you want it to do.
 3. Click **Download model** (once, ~1 GB), then say what you want.
+
+PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
 
 > Windows may show a "Windows protected your PC" notice because the exe isn't code-signed yet. Choose **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it.
 

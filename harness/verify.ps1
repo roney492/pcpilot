@@ -61,7 +61,7 @@ function CaseOk($case, $a) {
 }
 function WritePrefs([string[]]$Off) {
   $tools = @{}
-  foreach ($t in 'power', 'launch_app', 'open_url', 'volume', 'schedule', 'system_info') {
+  foreach ($t in 'power', 'launch_app', 'close_app', 'open_url', 'volume', 'schedule', 'system_info') {
     $tools[$t] = @{ enabled = ($Off -notcontains $t); confirm = $(if ($t -eq 'system_info') { 'allow' } else { 'ask' }) }
   }
   @{ schema = 1; first_run_done = $true; model_path = $null; tools = $tools; theme = 'system' } | ConvertTo-Json -Depth 6 |
@@ -165,7 +165,7 @@ Gate 'G05' 'Independent phrasing suite (regression + safety + guards)' {
 
 Gate 'G06' 'A tool switched off in Settings is refused with a friendly message (never substituted)' {
   $bad = @()
-  foreach ($t in @(@('launch_app', 'open notepad'), @('power', 'shut down at 4am'), @('volume', 'set the volume to 40'), @('system_info', "what's the C drive usage"), @('open_url', 'go to github.com'))) {
+  foreach ($t in @(@('launch_app', 'open notepad'), @('power', 'shut down at 4am'), @('volume', 'set the volume to 40'), @('system_info', "what's the C drive usage"), @('open_url', 'go to github.com'), @('close_app', 'close notepad'))) {
     WritePrefs @($t[0])
     $r = Invoke-Pilot @('--run', $t[1], '--json')
     if ($r.Code -ne 4) { $bad += "$($t[0]): exit $($r.Code) (want 4)"; continue }
@@ -174,7 +174,7 @@ Gate 'G06' 'A tool switched off in Settings is refused with a friendly message (
     if ($r.Out -match 'notepad\.com') { $bad += "$($t[0]): substituted another action" }
   }
   Remove-Item (Join-Path $Scratch 'prefs.json') -ErrorAction SilentlyContinue
-  if ($bad) { Fail ($bad -join ' | ') } else { Pass 'five tools refused with exit 4, code tool_disabled, plain message' }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass 'six tools refused with exit 4, code tool_disabled, plain message' }
 }
 
 Gate 'G07' 'System answers match Windows ground truth (disk, memory, boot, battery, top memory)' {
@@ -186,11 +186,13 @@ Gate 'G07' 'System answers match Windows ground truth (disk, memory, boot, batte
   if ([math]::Abs([int64]$x.free_bytes - [int64]$drv.Free) -gt 300MB) { $bad += "disk free $($x.free_bytes) vs $($drv.Free)" }
   $ev += "disk ok"
   $cs = Get-CimInstance Win32_ComputerSystem; $os = Get-CimInstance Win32_OperatingSystem
+  $usedBefore = [double](($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) * 1KB)   # in-use memory moves while the model loads, so Windows is read before and after
   $m = Invoke-Pilot @('--run', 'how much memory am I using', '--json'); $y = $m.J.data
+  $os2 = Get-CimInstance Win32_OperatingSystem; $usedAfter = [double](($os2.TotalVisibleMemorySize - $os2.FreePhysicalMemory) * 1KB)
   if (-not $y) { return (Fail "no memory data: $($m.Out)") }
   if ([int64]$y.total_bytes -ne [int64]$cs.TotalPhysicalMemory) { $bad += "ram total $($y.total_bytes) vs $($cs.TotalPhysicalMemory)" }
-  $usedWin = ($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) * 1KB
-  if ([math]::Abs([int64]$y.used_bytes - [int64]$usedWin) -gt 600MB) { $bad += "ram used $($y.used_bytes) vs $usedWin" }
+  $lo = [math]::Min($usedBefore, $usedAfter) - 600MB; $hi = [math]::Max($usedBefore, $usedAfter) + 600MB
+  if ([double]$y.used_bytes -lt $lo -or [double]$y.used_bytes -gt $hi) { $bad += "ram used $($y.used_bytes) vs Windows $usedBefore..$usedAfter" }
   $ev += 'memory ok'
   $b = Invoke-Pilot @('--run', 'when was this system started', '--json'); $z = $b.J.data
   if (-not $z) { return (Fail "no boot data: $($b.Out)") }
@@ -284,10 +286,58 @@ Gate 'G14' 'GUI: buttons animate on hover and Yes/Cancel share size and shape' {
 
 Gate 'G15' 'Nothing left behind: no pcpilot processes, no scheduled tasks, no pending shutdown created by the gate' {
   $bad = @()
-  $procs = @(); for ($i = 0; $i -lt 12; $i++) { $procs = @(Get-Process pcpilot -ErrorAction SilentlyContinue); if (-not $procs.Count) { break }; Start-Sleep -Milliseconds 250 }   # a killed process takes ~0.3 s to leave the list
-  if ($procs.Count) { $bad += "$($procs.Count) pcpilot process(es) still running after 3 s" }
+  $procs = @(); for ($i = 0; $i -lt 12; $i++) { $procs = @(Get-Process pcpilot -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $started }); if (-not $procs.Count) { break }; Start-Sleep -Milliseconds 250 }   # only ones started during this run: a copy the user has open is theirs   # a killed process takes ~0.3 s to leave the list
+  if ($procs.Count) { $bad += "$($procs.Count) pcpilot process(es) started by the gate still running after 3 s" }
   $tasks = @(schtasks /query /fo csv 2>$null | Select-String 'pcpilot_'); if ($tasks.Count) { $bad += "$($tasks.Count) pcpilot scheduled task(s)" }
   if ($bad) { Fail ($bad -join ' | ') } else { Pass 'clean' }
+}
+
+Gate 'G16' 'Closing apps: asks first, refuses Windows own programs, stops only the program named, honours the Settings switch' {
+  $bad = @(); $ev = @(); $p = $null
+  $name = 'pcpgate' + (Get-Random -Minimum 10000 -Maximum 99999)
+  $dummy = Join-Path $Scratch "$name.exe"
+  Copy-Item (Join-Path $env:WINDIR 'System32\cmd.exe') $dummy
+  $env:PCPILOT_FAKE_MODEL = '1'   # the parser is not under test here, the app's own safety is
+  try {
+    $p = Start-Process $dummy -ArgumentList '/q', '/k' -WindowStyle Hidden -PassThru   # our own program, waiting for input
+    Start-Sleep -Milliseconds 600
+    $a = Invoke-Pilot @('--run', "close $name", '--json')
+    if ($a.J.executed -ne $false -or "$($a.J.confirm_text)" -notmatch '^Close ') { $bad += "asks first: executed=$($a.J.executed) confirm='$($a.J.confirm_text)'" }
+    if ($p.HasExited) { $bad += 'stopped without --yes' }
+    $b = Invoke-Pilot @('--run', "close $name", '--yes', '--json')
+    if (-not ($b.J.executed -eq $true -and $b.J.dry_run -eq $true -and $b.Out -match 'DRY RUN: stop')) { $bad += "dry run: $($b.Out.Substring(0, [math]::Min(160, $b.Out.Length)))" }
+    if ($p.HasExited) { $bad += 'a dry run stopped it' }
+    $ev += 'asks first, dry run leaves it running'
+    # Windows' own programs and this app are refused, by name, even with --yes
+    $explorerBefore = @(Get-Process explorer -ErrorAction SilentlyContinue).Count
+    foreach ($t in 'explorer', 'svchost', 'csrss', 'pcpilot', 'Windows Explorer') {
+      $r = Invoke-Pilot @('--run', "close $t", '--yes', '--json')
+      if ($r.J.executed -eq $true -or $r.Out -match 'DRY RUN') { $bad += "'$t' was not refused" }
+      elseif ("$($r.J.answer)" -notmatch "(won't|can't) close") { $bad += "'$t' refusal reads: '$($r.J.answer)'" }
+    }
+    if (@(Get-Process explorer -ErrorAction SilentlyContinue).Count -lt $explorerBefore) { $bad += 'explorer lost a process' }
+    $ev += 'protected programs refused'
+    # the real thing, once, against our own program only
+    $env:PCPILOT_DRY_RUN = $null
+    $c = Invoke-Pilot @('--run', "close $name", '--yes', '--json')
+    $env:PCPILOT_DRY_RUN = '1'
+    if ($c.Code -ne 0 -or $c.J.executed -ne $true) { $bad += "real close: exit $($c.Code) $($c.Out.Substring(0, [math]::Min(160, $c.Out.Length)))" }
+    for ($i = 0; $i -lt 20 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 150 }
+    if (-not $p.HasExited) { $bad += 'the program was still running after a real close' } else { $ev += 'real close stopped only the named program' }
+    $d = Invoke-Pilot @('--run', "close $name", '--yes', '--json')
+    if ("$($d.J.answer)$($d.J.error)" -notmatch "isn't running") { $bad += "closing twice: '$($d.Out)'" }
+    # the Settings switch
+    WritePrefs @('close_app')
+    $e = Invoke-Pilot @('--run', "close $name", '--yes', '--json')
+    Remove-Item (Join-Path $Scratch 'prefs.json') -ErrorAction SilentlyContinue
+    if ($e.Code -ne 4 -or $e.J.code -ne 'tool_disabled') { $bad += "switched off: exit $($e.Code) code '$($e.J.code)'" } else { $ev += 'switch honoured' }
+  }
+  finally {
+    $env:PCPILOT_DRY_RUN = '1'; $env:PCPILOT_FAKE_MODEL = $null
+    if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }   # our own program, left over only if a check failed
+    Remove-Item $dummy -Force -ErrorAction SilentlyContinue
+  }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
 }
 
 # ---------- run ----------

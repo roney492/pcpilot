@@ -447,6 +447,7 @@ pub fn accent_fill(p: &Pal, rect: Rect, r: f32, opacity: f32) -> Shape {
 pub enum Icon {
     Power,
     Apps,
+    Close,
     Globe,
     Speaker,
     Clock,
@@ -479,6 +480,11 @@ pub fn icon(painter: &Painter, kind: Icon, center: Pos2, size: f32, color: Color
             for (x, y) in [(4.0, 4.0), (14.0, 4.0), (4.0, 14.0), (14.0, 14.0)] {
                 painter.rect_stroke(Rect::from_min_size(pt(x, y), vec2(6.0 * s, 6.0 * s)), CornerRadius::same((1.5 * s) as u8 + 1), stroke, StrokeKind::Inside);
             }
+        }
+        Icon::Close => {
+            painter.circle_stroke(pt(12.0, 12.0), 9.0 * s, stroke);
+            line(&[(8.5, 8.5), (15.5, 15.5)]);
+            line(&[(15.5, 8.5), (8.5, 15.5)]);
         }
         Icon::Globe => {
             painter.circle_stroke(pt(12.0, 12.0), 9.0 * s, stroke);
@@ -801,16 +807,34 @@ pub fn centered<R>(ui: &mut Ui, max_w: f32, add: impl FnOnce(&mut Ui) -> R) -> R
 
 // ---------- the PC Pilot mark ----------
 
-/// The brand mark: an accent-gradient tile with a dark paper-plane heading arrow and two trail dashes.
+/// The brand mark: a monitor with pilot wings, dark on the accent-gradient tile. res/make_icon.py draws the same
+/// shapes for the exe, window and tray icons; keep the two in step.
 pub fn mark(pa: &Painter, rect: Rect, p: &Pal, opacity: f32) {
     pa.add(gradient(rect, rect.width() * 0.26, p.accent, p.accent2, false, opacity));
-    let u = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
+    let w = rect.width();
+    let u = |x: f32, y: f32| pos2(rect.left() + x * w, rect.top() + y * rect.height());
+    let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(u(x0, y0), u(x1, y1));
     let ink = p.on_accent.gamma_multiply(opacity);
-    pa.add(Shape::convex_polygon(vec![u(0.80, 0.20), u(0.19, 0.50), u(0.43, 0.58)], ink, Stroke::NONE));
-    pa.add(Shape::convex_polygon(vec![u(0.80, 0.20), u(0.43, 0.58), u(0.52, 0.83)], ink.gamma_multiply(0.78), Stroke::NONE));
-    let w = Stroke::new((rect.width() * 0.05).max(1.0), ink.gamma_multiply(0.5));
-    pa.line_segment([u(0.13, 0.70), u(0.27, 0.70)], w);
-    pa.line_segment([u(0.19, 0.80), u(0.31, 0.80)], w);
+    let tri = |pts: [(f32, f32); 3]| pa.add(Shape::convex_polygon(pts.iter().map(|(x, y)| u(*x, *y)).collect(), ink, Stroke::NONE));
+    // three swept feathers on each side
+    for q in [
+        [(0.31, 0.335), (0.06, 0.255), (0.13, 0.335), (0.31, 0.405)],
+        [(0.31, 0.43), (0.10, 0.375), (0.17, 0.445), (0.31, 0.50)],
+        [(0.31, 0.52), (0.15, 0.495), (0.21, 0.555), (0.31, 0.585)],
+    ] {
+        for mirror in [false, true] {
+            let pts = q.iter().map(|(x, y)| u(if mirror { 1.0 - x } else { *x }, *y)).collect();
+            pa.add(Shape::convex_polygon(pts, ink, Stroke::NONE));
+        }
+    }
+    pa.rect_filled(r(0.31, 0.29, 0.69, 0.62), 0.06 * w, ink);
+    pa.rect_filled(r(0.455, 0.60, 0.545, 0.71), 0.0, ink);
+    pa.rect_filled(r(0.36, 0.69, 0.64, 0.755), 0.03 * w, ink);
+    // the screen shows the tile through the monitor, with a heading arrow on it
+    let at = |x: f32| p.accent.lerp_to_gamma(p.accent2, x);
+    pa.add(gradient(r(0.355, 0.335, 0.645, 0.575), 0.035 * w, at(0.355), at(0.645), false, opacity));
+    tri([(0.50, 0.375), (0.575, 0.535), (0.50, 0.50)]);
+    tri([(0.50, 0.375), (0.50, 0.50), (0.425, 0.535)]);
 }
 
 /// The mark at `size`. With `glow` (the empty state) a faint horizon and a radar sweep turn behind it, but only
@@ -879,6 +903,7 @@ pub fn led(ui: &mut Ui, color: Color32) {
 const ROWS: &[(Icon, &str, &str, &str)] = &[
     (Icon::Power, "Power", "Turn off, restart or sleep this PC. Unsaved work may be lost.", "power"),
     (Icon::Apps, "Open apps", "Start apps already installed. It cannot install anything.", "launch_app"),
+    (Icon::Close, "Close apps", "Stop a running app by name. It always asks first, and unsaved work in that app is lost.", "close_app"),
     (Icon::Globe, "Open websites", "Open a web address in your browser.", "open_url"),
     (Icon::Speaker, "Volume", "Change the speaker volume.", "volume"),
     (Icon::Clock, "Do things later", "Do any of the above at a time you pick, within 24 hours. The PC must be on.", "schedule"),
@@ -890,6 +915,7 @@ fn pref_mut<'a>(p: &'a mut Prefs, key: &str) -> &'a mut crate::actions::ToolPref
     match key {
         "power" => &mut t.power,
         "launch_app" => &mut t.launch_app,
+        "close_app" => &mut t.close_app,
         "open_url" => &mut t.open_url,
         "volume" => &mut t.volume,
         "schedule" => &mut t.schedule,
@@ -913,7 +939,7 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
                     tp.enabled = on;
                     *changed = true;
                 }
-                if *key != "schedule" {
+                if !matches!(*key, "schedule" | "close_app") { // closing an app has no "without asking" choice
                     ui.add_enabled_ui(tp.enabled, |ui| {
                         let sel = if tp.confirm == Confirm::Ask { 0 } else { 1 };
                         if let Some(i) = dropdown(ui, p, key, &format!("{name} confirmation"), &["Ask every time", "Do it without asking"], sel) {
@@ -928,7 +954,7 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
                 let tint = if enabled { p.accent } else { p.muted };
                 ui.painter().circle_filled(r.center(), 17.0, tint.gamma_multiply(0.18));
                 icon(ui.painter(), *ic, r.center(), 19.0, if enabled { p.accent_ink } else { p.muted });
-                let text_w = if narrow { ui.available_width() } else { (ui.available_width() - if *key == "schedule" { 64.0 } else { 258.0 }).max(120.0) };
+                let text_w = if narrow { ui.available_width() } else { (ui.available_width() - if matches!(*key, "schedule" | "close_app") { 64.0 } else { 258.0 }).max(120.0) };
                 ui.vertical(|ui| {
                     ui.set_width(text_w);
                     ui.spacing_mut().item_spacing.y = 2.0;
