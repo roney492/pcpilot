@@ -1,6 +1,6 @@
 [package]
 name = "pcpilot"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "A local, Siri-like PC assistant for Windows: a small offline LLM turns plain-language requests into safe, confirmed actions."
 authors = ["Roney Dsilva"]

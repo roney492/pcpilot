@@ -271,6 +271,7 @@ Gate 'G11' 'Repo hygiene: no personal paths, emails or secrets; licence, README 
 
 Gate 'G12' 'GUI: real window, first run, ask, confirm, Yes, Cancel, restart keeps history' {
   . (Join-Path $PSScriptRoot 'gui.ps1'); $script:GuiRes = Invoke-GuiSession -Exe $Exe -Model $Model
+  $env:PCPILOT_DATA_DIR = $Scratch   # the GUI session points this at its own folder, then deletes it: later gates must go back to theirs
   $r = $script:GuiRes.flow; if ($r.ok) { Pass $r.evidence } else { Fail $r.evidence }
 } 'gui'
 
