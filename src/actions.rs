@@ -32,9 +32,19 @@ pub fn dry_run() -> bool {
     std::env::var("PCPILOT_DRY_RUN").is_ok_and(|v| v == "1")
 }
 
+/// What a dry run would have done, kept so `--run --json` can report it on stdout.
+static DRY_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn take_dry_log() -> Vec<String> {
+    std::mem::take(&mut *DRY_LOG.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Technical detail goes here (stderr and a log file), never to the screen.
 pub fn log(line: &str) {
     eprintln!("{line}");
+    if line.starts_with("DRY RUN") {
+        DRY_LOG.lock().unwrap_or_else(|e| e.into_inner()).push(line.lines().next().unwrap_or("").to_string());
+    }
     use io::Write;
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(data_dir().join("pcpilot.log")) {
         let _ = writeln!(f, "{} {line}", Local::now().format("%Y-%m-%d %H:%M:%S"));
@@ -194,7 +204,8 @@ impl Prefs {
     pub fn load(dir: &Path) -> Prefs {
         let p = dir.join("prefs.json");
         let Ok(txt) = fs::read_to_string(&p) else { return Prefs::default() };
-        match serde_json::from_str::<Prefs>(&txt) {
+        // Notepad and PowerShell's -Encoding utf8 write a byte order mark; that is still a valid file
+        match serde_json::from_str::<Prefs>(txt.trim_start_matches('\u{feff}')) {
             Ok(x) if x.schema == 1 => x,
             _ => {
                 let _ = fs::rename(&p, dir.join("prefs.json.bad"));
@@ -226,27 +237,27 @@ impl Prefs {
         }
     }
 
+    /// Why this action may not run, in words the user can read; None when it is allowed.
+    pub fn why_off(&self, a: &Action) -> Option<&'static str> {
+        let t = &self.tools;
+        let tool = match a {
+            Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. } => (!t.power.enabled).then_some("Power actions are turned off in Settings."),
+            Action::LaunchApp { .. } => (!t.launch_app.enabled).then_some("Opening apps is turned off in Settings."),
+            Action::OpenUrl { .. } => (!t.open_url.enabled).then_some("Opening websites is turned off in Settings."),
+            Action::SetVolume { .. } => (!t.volume.enabled).then_some("Changing the volume is turned off in Settings."),
+            Action::SystemInfo { .. } => (!t.system_info.enabled).then_some("System info is turned off in Settings."),
+            Action::Cancel | Action::Nothing { .. } => None,
+        };
+        let timed = a.when().is_some_and(|w| w.at.is_some() || w.in_minutes.is_some());
+        tool.or_else(|| (timed && !t.schedule.enabled).then_some("Scheduling is turned off in Settings."))
+    }
+
     pub fn allows(&self, a: &Action) -> bool {
-        self.tool(a).is_none_or(|t| t.enabled)
-            && a.when().is_none_or(|w| (w.at.is_none() && w.in_minutes.is_none()) || self.tools.schedule.enabled)
+        self.why_off(a).is_none()
     }
 
     pub fn confirm_for(&self, a: &Action) -> Confirm {
         self.tool(a).map_or(Confirm::Allow, |t| t.confirm)
-    }
-
-    /// Tool names used to filter the few-shot examples.
-    pub fn on(&self, key: &str) -> bool {
-        let t = &self.tools;
-        match key {
-            "power" => t.power.enabled,
-            "launch_app" => t.launch_app.enabled,
-            "open_url" => t.open_url.enabled,
-            "volume" => t.volume.enabled,
-            "schedule" => t.schedule.enabled,
-            "system_info" => t.system_info.enabled,
-            _ => true,
-        }
     }
 }
 
@@ -461,7 +472,10 @@ pub enum CardState {
     Asking,
     Running,
     Done(String),
+    /// Declined at the card: nothing was done.
     Cancelled,
+    /// Was scheduled, then cancelled from the pending strip or by saying "cancel": nothing will happen.
+    Undone,
     Failed(String),
 }
 
@@ -521,7 +535,7 @@ impl State {
     pub fn load(dir: &Path) -> State {
         let p = dir.join("state.json");
         let Ok(txt) = fs::read_to_string(&p) else { return State::default() };
-        let mut s = serde_json::from_str::<State>(&txt).unwrap_or_else(|_| {
+        let mut s = serde_json::from_str::<State>(txt.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
             let _ = fs::rename(&p, dir.join("state.json.bad"));
             State::default()
         });
@@ -554,14 +568,15 @@ impl State {
 
 pub enum Plan {
     Reply(String),
-    Disabled,
+    /// The tool (or its scheduling) is off in Settings: say so, do nothing.
+    Disabled(String),
     Cancel,
     Card { job: Job, title: String, detail: String, ask: bool },
 }
 
 pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan {
-    if !prefs.allows(&a) {
-        return Plan::Disabled;
+    if let Some(why) = prefs.why_off(&a) {
+        return Plan::Disabled(why.to_string());
     }
     let mut exact = true;
     let mut action = a.clone();
@@ -629,8 +644,8 @@ pub struct Outcome {
 
 /// The one door to the PC. Refuses anything the user has turned off.
 pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
-    if !prefs.allows(&job.action) {
-        return Err(ExecErr { code: "tool_disabled", text: "That is turned off in Settings.".into() });
+    if let Some(why) = prefs.why_off(&job.action) {
+        return Err(ExecErr { code: "tool_disabled", text: why.into() });
     }
     let t = now();
     let id = Local::now().timestamp_millis() as u64;
@@ -658,7 +673,7 @@ pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
             Ok(Outcome { text, pending: Some(pending), ..Default::default() })
         }
         (_, Some(w)) => {
-            schedule_task(id, w).map_err(|e| ExecErr::failed(&e))?;
+            schedule_task(id, w, &short(&job.action)).map_err(|e| ExecErr::failed(&e))?;
             let pending = Pending { id, job: job.clone(), kind: Kind::Task, fire_at: w };
             Ok(Outcome { text: scheduled(w), pending: Some(pending), ..Default::default() })
         }
@@ -704,7 +719,7 @@ fn run_now(a: &Action) -> Result<String, ExecErr> {
 /// A one-time Task Scheduler task that runs `pcpilot --do <id>` at `at`. Built from XML, not `/sc once`:
 /// that form cannot name a date without a locale-specific `/sd`, so "tomorrow" never fired. The XML also
 /// lifts the "only on AC power" default and deletes the task once it has expired. The user's own account, no elevation.
-fn schedule_task(id: u64, at: NaiveDateTime) -> Result<(), String> {
+fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut args = format!("--do {id}");
     if let Some(d) = std::env::var_os("PCPILOT_DATA_DIR") {
@@ -715,6 +730,7 @@ fn schedule_task(id: u64, at: NaiveDateTime) -> Result<(), String> {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>PC Pilot</Author><Description>{}</Description></RegistrationInfo>
   <Triggers><TimeTrigger><StartBoundary>{}</StartBoundary><EndBoundary>{}</EndBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
   <Settings>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -725,6 +741,7 @@ fn schedule_task(id: u64, at: NaiveDateTime) -> Result<(), String> {
   </Settings>
   <Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>
 </Task>"#,
+        esc(&format!("PC Pilot will {what} at {}. Open PC Pilot to cancel it.", at.format("%H:%M"))),
         fmt(at),
         fmt(at + Duration::minutes(10)),
         esc(&exe.to_string_lossy()),
@@ -754,31 +771,55 @@ pub fn cancel_one(p: &Pending) {
     }
 }
 
+/// A card that said "Done. Scheduled ..." must stop saying so once its item is cancelled.
+fn undo_cards(state: &mut State, jobs: &[Job]) {
+    for c in state.convs.iter_mut().flat_map(|c| c.msgs.iter_mut()).filter_map(|m| m.card.as_mut()) {
+        if matches!(c.state, CardState::Done(_)) && jobs.contains(&c.job) {
+            c.state = CardState::Undone;
+        }
+    }
+}
+
 pub fn cancel_all(state: &mut State) -> usize {
     let n = state.pending.len();
     state.pending.iter().for_each(cancel_one);
-    state.pending.clear();
+    let jobs: Vec<Job> = state.pending.drain(..).map(|p| p.job).collect();
+    undo_cards(state, &jobs);
     n
+}
+
+/// The Cancel pill in the pending strip.
+pub fn cancel_pending(state: &mut State, id: u64) {
+    if let Some(i) = state.pending.iter().position(|p| p.id == id) {
+        let p = state.pending.remove(i);
+        cancel_one(&p);
+        undo_cards(state, &[p.job]);
+    }
 }
 
 /// After Settings change: stop pending items whose tool is now off.
 pub fn cancel_disabled(state: &mut State, prefs: &Prefs) {
+    let mut gone = vec![];
     state.pending.retain(|p| {
         let keep = prefs.allows(&p.job.action);
         if !keep {
             cancel_one(p);
+            gone.push(p.job.clone());
         }
         keep
     });
+    undo_cards(state, &gone);
 }
 
+/// Only one shutdown can be pending: a new one replaces (and so cancels) the old one.
 pub fn add_pending(state: &mut State, p: Pending) {
     if p.kind == Kind::Shutdown {
+        let old: Vec<Job> = state.pending.iter().filter(|q| q.kind == Kind::Shutdown).map(|q| q.job.clone()).collect();
         state.pending.retain(|q| q.kind != Kind::Shutdown);
+        undo_cards(state, &old);
     }
     state.pending.push(p);
 }
-
 /// `pcpilot.exe --do <id>`: what Task Scheduler runs. Re-checks prefs, so a tool turned off later does nothing.
 pub fn do_pending(id: u64) -> Result<(), ExecErr> {
     let dir = data_dir();
@@ -788,8 +829,8 @@ pub fn do_pending(id: u64) -> Result<(), ExecErr> {
     let i = st.pending.iter().position(|p| p.id == id).ok_or_else(|| ExecErr::say("That task is no longer pending."))?;
     let p = st.pending.remove(i);
     st.save(&dir);
-    if !prefs.allows(&p.job.action) {
-        return Err(ExecErr { code: "tool_disabled", text: "That is turned off in Settings.".into() });
+    if let Some(why) = prefs.why_off(&p.job.action) {
+        return Err(ExecErr { code: "tool_disabled", text: why.into() });
     }
     run_now(&p.job.action).map(|_| ())
 }
@@ -830,6 +871,7 @@ const FRIENDLY: &[(&str, &str)] = &[
     ("dwm", "Desktop Window Manager"),
     ("system", "Windows System"),
     ("msedge", "Microsoft Edge"),
+    ("pcpilot", "PC Pilot"),
 ];
 
 pub fn friendly_name(exe: &str) -> String {
@@ -1053,30 +1095,119 @@ mod tests {
     }
 
     #[test]
-    fn disabled_tool_is_absent_from_grammar_and_refused_by_execute() {
-        let mut p = Prefs::default();
-        let all = build_grammar(&p);
-        assert!(all.contains("shutdown") && all.contains("launch_app") && all.contains("system_info"));
-        p.tools.power.enabled = false;
-        p.tools.launch_app.enabled = false;
-        p.tools.system_info.enabled = false;
-        let g = build_grammar(&p);
-        for gone in ["shutdown", "restart", "sleep", "launch", "system_info"] {
-            assert!(!g.contains(gone), "{gone} should be absent:\n{g}");
+    fn disabled_tool_is_explained_and_refused() {
+        // The model now sees every tool, so it can name one that is off. The app then explains instead of acting.
+        let all = build_grammar(&Prefs::default());
+        assert!(all.contains("shutdown") && all.contains("launch_app") && all.contains("open_url") && all.contains("set_volume") && all.contains("system_info"));
+        let (t, s) = (dt(13, 21, 40, 0), State::default());
+        let cases: [(Action, fn(&mut Prefs), &str); 6] = [
+            (Action::Shutdown { when: When::default() }, |p| p.tools.power.enabled = false, "Power actions are turned off in Settings."),
+            (Action::LaunchApp { app: "Notepad".into(), when: When::default() }, |p| p.tools.launch_app.enabled = false, "Opening apps is turned off in Settings."),
+            (Action::OpenUrl { url: "https://bbc.com".into(), when: When::default() }, |p| p.tools.open_url.enabled = false, "Opening websites is turned off in Settings."),
+            (Action::SetVolume { level: 40, when: When::default() }, |p| p.tools.volume.enabled = false, "Changing the volume is turned off in Settings."),
+            (Action::SystemInfo { what: What::Memory, drive: None, count: None }, |p| p.tools.system_info.enabled = false, "System info is turned off in Settings."),
+            (Action::Restart { when: at("04:00") }, |p| p.tools.schedule.enabled = false, "Scheduling is turned off in Settings."),
+        ];
+        for (action, turn_off, message) in cases {
+            let mut p = Prefs::default();
+            turn_off(&mut p);
+            assert!(!p.allows(&action));
+            match plan(action.clone(), &p, &s, t) {
+                Plan::Disabled(m) => assert_eq!(m, message),
+                _ => panic!("{action:?} should be refused"),
+            }
+            // defence in depth: execute() refuses on its own
+            let job = Job { action, fire_at: None, replace: false };
+            let err = execute(&job, &p).err().expect("execute must refuse");
+            assert_eq!((err.code, err.text.as_str()), ("tool_disabled", message));
         }
-        assert!(g.contains("cancel") && g.contains("none") && g.contains("open_url"));
-        let job = Job { action: Action::Shutdown { when: When::default() }, fire_at: None, replace: false };
-        let err = execute(&job, &p).err().expect("must refuse");
-        assert_eq!(err.code, "tool_disabled");
-        let job = Job { action: Action::SystemInfo { what: What::Memory, drive: None, count: None }, fire_at: None, replace: false };
-        assert!(execute(&job, &p).is_err());
-        // scheduling off: no `when` fields at all, and a scheduled action is refused
+        // with scheduling off only the timed part is refused: "open notepad" is fine
+        let mut p = Prefs::default();
         p.tools.schedule.enabled = false;
-        assert!(!build_grammar(&p).contains("in_minutes"));
-        let timed = Action::OpenUrl { url: "https://example.com".into(), when: mins(5) };
-        assert!(!p.allows(&timed));
+        assert!(p.allows(&Action::SetVolume { level: 10, when: When::default() }));
+        assert!(!p.allows(&Action::SetVolume { level: 10, when: mins(5) }));
+        // the grammar can still be built without a tool (not used while the model sees them all)
+        p.tools.power.enabled = false;
+        assert!(!build_grammar(&p).contains("shutdown"));
     }
 
+    #[test]
+    fn cancelling_updates_the_done_card() {
+        unsafe { std::env::set_var("PCPILOT_DRY_RUN", "1") };
+        let t = now();
+        let job = Job { action: Action::Shutdown { when: at("04:00") }, fire_at: Some(t + Duration::hours(1)), replace: false };
+        let card = |state| Msg { id: 1, who: Who::Bot, text: String::new(), card: Some(Card { job: job.clone(), title: "Shut down this PC?".into(), detail: String::new(), state }), rows: vec![], open_settings: false, born: None };
+        let mk = || {
+            let mut st = State::default();
+            st.convs.push(Conv { id: 1, title: "x".into(), msgs: vec![card(CardState::Done("Done.".into()))] });
+            add_pending(&mut st, Pending { id: 7, job: job.clone(), kind: Kind::Shutdown, fire_at: t + Duration::hours(1) });
+            st
+        };
+        let state_of = |st: &State| st.convs[0].msgs[0].card.as_ref().unwrap().state.clone();
+        let mut st = mk();
+        cancel_pending(&mut st, 7); // the strip button
+        assert_eq!(state_of(&st), CardState::Undone);
+        assert!(st.pending.is_empty());
+        let mut st = mk();
+        assert_eq!(cancel_all(&mut st), 1); // the spoken "cancel"
+        assert_eq!(state_of(&st), CardState::Undone);
+        let mut st = mk();
+        add_pending(&mut st, Pending { id: 8, job: Job { replace: true, ..job.clone() }, kind: Kind::Shutdown, fire_at: t + Duration::hours(2) }); // replaced
+        assert_eq!(state_of(&st), CardState::Undone);
+    }
+
+    #[test]
+    fn every_visible_string_starts_with_a_capital() {
+        let (t, st) = (dt(13, 21, 40, 0), State::default());
+        let caps = |s: &str| assert!(s.chars().next().is_some_and(|c| !c.is_lowercase()), "starts in lower case: {s:?}"); // a digit ("4am ...") is fine
+        let jobs = [
+            Action::Shutdown { when: at("04:00") },
+            Action::Restart { when: mins(30) },
+            Action::Sleep { when: When::default() },
+            Action::SetVolume { level: 40, when: When::default() },
+            Action::OpenUrl { url: "https://youtube.com/watch".into(), when: When::default() },
+            Action::SystemInfo { what: What::Disk, drive: Some("D".into()), count: None },
+            Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3) },
+            Action::SystemInfo { what: What::BootTime, drive: None, count: None },
+            Action::Nothing { say: "i can't do that.".into() },
+        ];
+        for a in jobs {
+            match plan(a, &Prefs::default(), &st, t) {
+                Plan::Card { title, detail, .. } => {
+                    caps(&title);
+                    detail.lines().for_each(caps);
+                    caps(&text::confirm_line(&title, &detail));
+                }
+                Plan::Reply(m) => caps(&m),
+                _ => {}
+            }
+        }
+        let mut off = Prefs::default();
+        off.tools.power.enabled = false;
+        off.tools.launch_app.enabled = false;
+        off.tools.open_url.enabled = false;
+        off.tools.volume.enabled = false;
+        off.tools.system_info.enabled = false;
+        off.tools.schedule.enabled = false;
+        for a in [Action::Shutdown { when: When::default() }, Action::LaunchApp { app: "x".into(), when: When::default() }, Action::OpenUrl { url: "https://a.b".into(), when: When::default() }, Action::SetVolume { level: 1, when: When::default() }, Action::SystemInfo { what: What::Memory, drive: None, count: None }, Action::Cancel] {
+            if let Plan::Disabled(m) = plan(a, &off, &st, t) {
+                caps(&m);
+            }
+        }
+        // pending labels, answers, model-sourced text and the display helpers
+        let p = Pending { id: 1, job: Job { action: Action::Shutdown { when: at("04:00") }, fire_at: None, replace: false }, kind: Kind::Shutdown, fire_at: dt(14, 4, 0, 0) };
+        caps(&p.label(t));
+        caps(&friendly_name("pcpilot.exe"));
+        caps(&friendly_name("qbittorrent.exe"));
+        for s in ["shut down my pc at 4am!!", "i'm going out", "pc is slow", "open spotify", "4am shutdown please", "  what's the weather"] {
+            caps(&text::display_user_text(&text::title_from_message(s)));
+            caps(&text::display_user_text(s));
+        }
+        for s in ["sorry, no", "  i can't", "\u{7}hello"] {
+            caps(&text::sanitize_say(s));
+        }
+        caps(text::greeting(9));
+    }
     #[test]
     fn actions_roundtrip_json() {
         let a: Action = serde_json::from_str(r#"{"action":"shutdown","at":"04:00"}"#).unwrap();
@@ -1093,6 +1224,22 @@ mod tests {
         assert!(matches!(a, Action::Nothing { .. }));
         assert_eq!(serde_json::to_string(&Action::Cancel).unwrap(), r#"{"action":"cancel"}"#);
         assert!(serde_json::from_str::<Action>(r#"{"action":"format_disk"}"#).is_err());
+    }
+
+    #[test]
+    fn prefs_with_a_byte_order_mark_are_read() {
+        let dir = std::env::temp_dir().join(format!("pcpilot_bom_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut p = Prefs::default();
+        p.first_run_done = true;
+        p.tools.power.enabled = false;
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend(serde_json::to_vec(&p).unwrap());
+        fs::write(dir.join("prefs.json"), bytes).unwrap();
+        let q = Prefs::load(&dir);
+        assert!(q.first_run_done && !q.tools.power.enabled, "the file must not be treated as corrupt");
+        assert!(!dir.join("prefs.json.bad").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1153,7 +1300,7 @@ mod tests {
         let off = Action::Shutdown { when: When::default() };
         let mut p2 = p.clone();
         p2.tools.power.enabled = false;
-        assert!(matches!(plan(off, &p2, &s, t), Plan::Disabled));
+        assert!(matches!(plan(off, &p2, &s, t), Plan::Disabled(m) if m == "Power actions are turned off in Settings."));
         assert!(matches!(plan(Action::Nothing { say: String::new() }, &p, &s, t), Plan::Reply(m) if m.starts_with("Sorry, I can't do that yet. I can turn off")));
         let url = Action::OpenUrl { url: "https://youtube.com/watch?v=1".into(), when: When::default() };
         match plan(url, &p, &s, t) {

@@ -1,4 +1,5 @@
-//! Look and feel: palettes, fonts, hand-drawn icons, gradients and the few custom widgets.
+//! Look and feel: the "Night Flight" (dark) and "Daylight" (light) palettes, fonts, hand-drawn icons and brand mark,
+//! gradients, and the few custom widgets (buttons, switch, dropdown, chips) with their hover/press/focus animations.
 use crate::actions::{Confirm, Prefs};
 use eframe::egui::epaint::{Mesh, Shadow};
 use eframe::egui::*;
@@ -18,6 +19,12 @@ pub struct Pal {
     pub input: Color32,
     pub accent: Color32,
     pub accent2: Color32,
+    /// Accent for thin lines, icons and links: bright on dark, deeper on light so it stays readable.
+    pub accent_ink: Color32,
+    /// Keyboard focus ring and hover border.
+    pub focus: Color32,
+    /// Text on the accent gradient (the gradient is bright in both themes).
+    pub on_accent: Color32,
     pub text: Color32,
     pub text2: Color32,
     pub muted: Color32,
@@ -27,60 +34,69 @@ pub struct Pal {
     pub danger: Color32,
 }
 
-const fn hex(c: u32) -> Color32 {
+pub const fn hex(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
 impl Pal {
     pub fn new(dark: bool) -> Pal {
+        let (accent, accent2, on_accent) = (hex(0x2da8ff), hex(0x22e0d0), hex(0x04101f));
         if dark {
+            // Night Flight
             Pal {
                 dark,
-                bg: hex(0x0b1020),
-                sidebar: hex(0x0c1229),
-                panel: hex(0x0f1634),
-                header: hex(0x131c40),
-                border: hex(0x26305a),
-                card: hex(0x151f45),
-                card_border: hex(0x3b4a8a),
-                active: hex(0x1b2557),
-                input: hex(0x0c1229),
-                accent: hex(0x7c5cff),
-                accent2: hex(0x22d3ee),
-                text: hex(0xe6e9f5),
-                text2: hex(0xa9b1d6),
-                muted: hex(0x6b74a0),
+                bg: hex(0x060b16),
+                sidebar: hex(0x0a1222),
+                panel: hex(0x0e1729),
+                header: hex(0x0b1427),
+                border: hex(0x22314f),
+                card: hex(0x131f38),
+                card_border: hex(0x2e3e63),
+                active: hex(0x172a4a),
+                input: hex(0x0a1222),
+                accent,
+                accent2,
+                accent_ink: accent2,
+                focus: accent,
+                on_accent,
+                text: hex(0xe8eefb),
+                text2: hex(0xb6c2de),
+                muted: hex(0x8a97b8),
                 ok: hex(0x34d399),
-                warn: hex(0xfbbf24),
-                warn_bg: hex(0x1a1830),
-                danger: hex(0xf87171),
+                warn: hex(0xffb020),
+                warn_bg: hex(0x1d1a12),
+                danger: hex(0xff6b6b),
             }
         } else {
+            // Daylight
             Pal {
                 dark,
-                bg: hex(0xeef1fa),
-                sidebar: hex(0xe9edf8),
-                panel: hex(0xf6f8fd),
+                bg: hex(0xf4f8fe),
+                sidebar: hex(0xe8f0fb),
+                panel: hex(0xf8fbff),
                 header: hex(0xffffff),
-                border: hex(0xd9dff0),
+                border: hex(0xd5e0f2),
                 card: hex(0xffffff),
-                card_border: hex(0xc3cbe8),
-                active: hex(0xe3defe),
+                card_border: hex(0xb9c9e3),
+                active: hex(0xdcebff),
                 input: hex(0xffffff),
-                accent: hex(0x7c5cff),
-                accent2: hex(0x0fb5d4),
-                text: hex(0x141a33),
-                text2: hex(0x4b5479),
-                muted: hex(0x7d86ad),
-                ok: hex(0x059669),
-                warn: hex(0xa16207),
-                warn_bg: hex(0xfff6dc),
-                danger: hex(0xdc2626),
+                accent,
+                accent2,
+                accent_ink: hex(0x0a7e8a),
+                focus: hex(0x0b78d6),
+                on_accent,
+                text: hex(0x0f1b33),
+                text2: hex(0x3a4966),
+                muted: hex(0x566683),
+                ok: hex(0x0a7f57),
+                warn: hex(0x8a5200),
+                warn_bg: hex(0xfff3d6),
+                danger: hex(0xc42b2b),
             }
         }
     }
     fn shadow(&self, blur: u8, dy: i8) -> Shadow {
-        Shadow { offset: [0, dy], blur, spread: 0, color: Color32::from_black_alpha(if self.dark { 110 } else { 30 }) }
+        Shadow { offset: [0, dy], blur, spread: 0, color: Color32::from_black_alpha(if self.dark { 120 } else { 30 }) }
     }
 }
 
@@ -103,16 +119,18 @@ pub fn system_is_light() -> bool {
     r.is_ok() && data == 1
 }
 
+pub const WINDOW_TITLE: &str = "PC Pilot";
+
 /// Dark or light title bar (and its colour) to match the theme. Best effort: needs Windows 11 for the colours.
 pub fn style_title_bar(p: &Pal) -> bool {
-    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Foundation::COLORREF;
     use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
-    use windows::core::{PCWSTR, w};
+    use windows::core::{HSTRING, PCWSTR};
     let bgr = |c: Color32| COLORREF(c.r() as u32 | (c.g() as u32) << 8 | (c.b() as u32) << 16);
     unsafe {
-        let Ok(hwnd) = FindWindowW(PCWSTR::null(), w!("pcpilot")) else { return false };
-        let hwnd: HWND = hwnd;
+        let title = HSTRING::from(WINDOW_TITLE);
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), &title) else { return false };
         let dark = p.dark as i32;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
         let (cap, txt) = (bgr(p.header), bgr(p.text));
@@ -167,10 +185,10 @@ pub fn apply(ctx: &Context, p: &Pal) {
     v.menu_corner_radius = CornerRadius::same(12);
     v.window_shadow = p.shadow(40, 14);
     v.popup_shadow = p.shadow(28, 10);
-    v.selection.bg_fill = p.accent.gamma_multiply(0.45);
-    v.selection.stroke = Stroke::new(1.0, p.accent2);
-    v.text_cursor.stroke = Stroke::new(2.0, p.accent2);
-    v.hyperlink_color = p.accent2;
+    v.selection.bg_fill = p.accent.gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0, p.accent_ink);
+    v.text_cursor.stroke = Stroke::new(2.0, p.accent_ink);
+    v.hyperlink_color = p.accent_ink;
     let r = CornerRadius::same(10);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.panel;
@@ -180,9 +198,9 @@ pub fn apply(ctx: &Context, p: &Pal) {
     w.noninteractive.corner_radius = r;
     for (wv, fill, stroke) in [
         (&mut w.inactive, p.card, p.border),
-        (&mut w.hovered, p.active, p.accent.gamma_multiply(0.7)),
-        (&mut w.active, p.active, p.accent),
-        (&mut w.open, p.active, p.accent.gamma_multiply(0.7)),
+        (&mut w.hovered, p.active, p.focus.gamma_multiply(0.7)),
+        (&mut w.active, p.active, p.focus),
+        (&mut w.open, p.active, p.focus.gamma_multiply(0.7)),
     ] {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
@@ -235,6 +253,144 @@ pub fn label_caps(ui: &mut Ui, t: &str, p: &Pal) {
     ui.label(RichText::new(spaced).size(11.0).color(p.muted));
 }
 
+// ---------- pixels, test states ----------
+
+/// Rounds a rectangle to whole physical pixels, so 1 px borders stay crisp at 125% and 150% scaling.
+pub fn snap(ctx: &Context, r: Rect) -> Rect {
+    let k = ctx.pixels_per_point();
+    let s = |v: f32| (v * k).round() / k;
+    Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))
+}
+
+/// One physical pixel, in points.
+pub fn px(ctx: &Context) -> f32 {
+    1.0 / ctx.pixels_per_point()
+}
+
+/// Forces a button into a state for screenshots (`--hover yes`, `--press yes`, `--focus yes`).
+#[derive(Clone, Default)]
+pub struct Force {
+    pub label: String,
+    pub hover: bool,
+    pub press: bool,
+    pub focus: bool,
+}
+
+pub fn set_force(ctx: &Context, f: Option<Force>) {
+    ctx.data_mut(|d| {
+        d.remove::<Force>(Id::new("pcpilot_force"));
+        if let Some(f) = f {
+            d.insert_temp(Id::new("pcpilot_force"), f);
+        }
+    });
+}
+
+fn forced(ctx: &Context, label: &str) -> Force {
+    ctx.data(|d| d.get_temp::<Force>(Id::new("pcpilot_force"))).filter(|f| f.label.eq_ignore_ascii_case(label)).unwrap_or_default()
+}
+
+/// Call once per frame: a focus ring shows only after Tab, not after a mouse click.
+pub fn track_keyboard(ctx: &Context) {
+    let (tab, click) = ctx.input(|i| (i.key_pressed(Key::Tab), i.pointer.any_pressed()));
+    if tab || click {
+        ctx.data_mut(|d| d.insert_temp(Id::new("pcpilot_kbd"), tab));
+    }
+}
+
+fn kbd_focus(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new("pcpilot_kbd"))).unwrap_or(false)
+}
+
+// ---------- a steady accessibility tree ----------
+//
+// A UI Automation client lists the tree, then asks each element about itself. When a screen changes in between
+// (a card turns from "Shut down this PC?" into "Done."), the elements that left the tree answer with nothing at
+// all and the client trips over them. So a widget that leaves the tree is kept there as an empty, nameless
+// container: a stale reference still answers, and nothing named or clickable is left behind.
+
+#[derive(Default)]
+struct Watch {
+    now: Vec<Id>,
+    prev: Vec<Id>,
+    ghosts: Vec<Id>,
+}
+
+fn watch_mem(ctx: &Context) -> Arc<std::sync::Mutex<Watch>> {
+    let key = Id::new("pcpilot_watch");
+    if let Some(w) = ctx.data(|d| d.get_temp::<Arc<std::sync::Mutex<Watch>>>(key)) {
+        return w;
+    }
+    let w = Arc::new(std::sync::Mutex::new(Watch::default()));
+    ctx.data_mut(|d| d.insert_temp(key, w.clone()));
+    w
+}
+
+/// Remember that this widget has a node in the accessibility tree this frame.
+pub fn watch(resp: &Response) {
+    watch_mem(&resp.ctx).lock().unwrap_or_else(|e| e.into_inner()).now.push(resp.id);
+}
+
+/// A label that is watched, so it is kept as a ghost when its text goes away.
+pub fn label(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    let r = ui.label(text);
+    watch(&r);
+    r
+}
+
+/// Call once at the end of every frame.
+pub fn end_frame(ctx: &Context) {
+    let mem = watch_mem(ctx);
+    let mut w = mem.lock().unwrap_or_else(|e| e.into_inner());
+    w.now.sort_by_key(|i| i.value());
+    w.now.dedup();
+    let now = std::mem::take(&mut w.now);
+    let gone: Vec<Id> = w.prev.iter().filter(|i| now.binary_search_by_key(&i.value(), |n| n.value()).is_err()).copied().collect();
+    for g in gone {
+        if !w.ghosts.contains(&g) {
+            w.ghosts.push(g);
+        }
+    }
+    w.ghosts.retain(|g| now.binary_search_by_key(&g.value(), |n| n.value()).is_err());
+    let extra = w.ghosts.len().saturating_sub(400);
+    w.ghosts.drain(..extra);
+    for g in &w.ghosts {
+        ctx.accesskit_node_builder(*g, |b| b.set_role(Role::GenericContainer));
+    }
+    w.prev = now;
+}
+
+/// Animated hover (ease-out, 150 ms), press (80 ms) and focus (120 ms) of one widget.
+struct St {
+    h: f32,
+    pr: f32,
+    fr: f32,
+}
+
+fn states(ctx: &Context, resp: &Response, label: &str, enabled: bool) -> St {
+    watch(resp);
+    let f = forced(ctx, label);
+    let hovered = enabled && (resp.hovered() || f.hover);
+    let pressed = enabled && (resp.is_pointer_button_down_on() || f.press);
+    let focus = enabled && ((resp.has_focus() && kbd_focus(ctx)) || f.focus);
+    let h = ctx.animate_value_with_time(resp.id.with("h"), hovered as u8 as f32, 0.15);
+    St {
+        h: 1.0 - (1.0 - h) * (1.0 - h),
+        pr: ctx.animate_value_with_time(resp.id.with("p"), pressed as u8 as f32, 0.08),
+        fr: ctx.animate_value_with_time(resp.id.with("f"), focus as u8 as f32, 0.12),
+    }
+}
+
+/// The painted rectangle: 1 px lift on hover, a 3% shrink while pressed, snapped to physical pixels.
+fn lifted(ctx: &Context, base: Rect, st: &St) -> Rect {
+    snap(ctx, Rect::from_center_size(base.center() + vec2(0.0, -st.h), base.size() * (1.0 - 0.03 * st.pr)))
+}
+
+fn focus_ring(pa: &Painter, p: &Pal, r: Rect, radius: f32, st: &St) {
+    if st.fr > 0.01 {
+        pa.rect_stroke(r.expand(2.0), radius + 2.0, Stroke::new(2.0, p.focus.gamma_multiply(st.fr)), StrokeKind::Middle);
+    }
+}
+
 // ---------- gradients ----------
 
 fn outline(rect: Rect, r: f32) -> Vec<(Pos2, Vec2)> {
@@ -250,8 +406,8 @@ fn outline(rect: Rect, r: f32) -> Vec<(Pos2, Vec2)> {
     v
 }
 
-/// A rounded rectangle filled with a gradient (horizontal, or vertical when `vertical`), with a soft 1 px edge.
-pub fn gradient(rect: Rect, r: f32, c1: Color32, c2: Color32, vertical: bool, opacity: f32) -> Shape {
+/// A rounded rectangle filled with a gradient (horizontal, or vertical when `vertical`), with a soft edge `feather` wide.
+pub fn gradient_f(rect: Rect, r: f32, c1: Color32, c2: Color32, vertical: bool, opacity: f32, feather: f32) -> Shape {
     let pts = outline(rect, r);
     let col = |p: Pos2| {
         let t = if vertical { (p.y - rect.top()) / rect.height().max(1.0) } else { (p.x - rect.left()) / rect.width().max(1.0) };
@@ -264,7 +420,7 @@ pub fn gradient(rect: Rect, r: f32, c1: Color32, c2: Color32, vertical: bool, op
         m.colored_vertex(*p, col(*p));
     }
     for (p, nrm) in &pts {
-        m.colored_vertex(*p + *nrm, Color32::TRANSPARENT);
+        m.colored_vertex(*p + *nrm * feather, Color32::TRANSPARENT);
     }
     for i in 0..n {
         let (a, b) = (1 + i, 1 + (i + 1) % n);
@@ -276,7 +432,12 @@ pub fn gradient(rect: Rect, r: f32, c1: Color32, c2: Color32, vertical: bool, op
     Shape::mesh(m)
 }
 
-pub fn violet_cyan(p: &Pal, rect: Rect, r: f32, opacity: f32) -> Shape {
+pub fn gradient(rect: Rect, r: f32, c1: Color32, c2: Color32, vertical: bool, opacity: f32) -> Shape {
+    gradient_f(rect, r, c1, c2, vertical, opacity, 1.0)
+}
+
+/// The sky-blue to teal accent gradient.
+pub fn accent_fill(p: &Pal, rect: Rect, r: f32, opacity: f32) -> Shape {
     gradient(rect, r, p.accent, p.accent2, false, opacity)
 }
 
@@ -386,80 +547,175 @@ pub enum Kind {
     Danger,
 }
 
-/// Rounded button with hover lift and press scale. Returns the click response.
+/// What a screen reader (and the UI Automation test) calls an icon-only button.
+fn icon_name(i: Icon) -> &'static str {
+    match i {
+        Icon::Menu => "Menu",
+        Icon::Back => "Back",
+        Icon::Plus => "New chat",
+        Icon::Send => "Send",
+        Icon::Gear => "Settings",
+        Icon::Trash => "Delete",
+        _ => "Button",
+    }
+}
+
+/// Buttons. 40 px tall, radius 10, a crisp one-physical-pixel border. Primary: accent gradient with a lighter border
+/// and a top highlight. Outline: transparent with a neutral border that turns accent on hover. Danger: red border.
+/// Hover brightens, grows a glow and lifts 1 px; press shrinks to 97% and darkens; Tab focus draws a 2 px ring.
 pub fn button(ui: &mut Ui, p: &Pal, label: &str, kind: Kind, ic: Option<Icon>) -> Response {
-    let font = semibold(15.0);
-    let fg = match kind {
-        Kind::Primary => Color32::WHITE,
-        Kind::Danger => p.danger,
-        _ => p.text,
-    };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+    button_w(ui, p, label, kind, ic, None)
+}
+
+/// `button`, optionally stretched to a given width.
+pub fn button_w(ui: &mut Ui, p: &Pal, label: &str, kind: Kind, ic: Option<Icon>, width: Option<f32>) -> Response {
+    let ctx = ui.ctx().clone();
+    let galley = ui.painter().layout_no_wrap(label.to_string(), semibold(15.0), Color32::WHITE);
     let icon_w = if ic.is_some() { 24.0 } else { 0.0 };
-    let size = vec2(galley.size().x + icon_w + 32.0, 38.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let h = ui.ctx().animate_value_with_time(resp.id.with("h"), resp.hovered() as u8 as f32, 0.12);
-    let press = ui.ctx().animate_value_with_time(resp.id.with("p"), resp.is_pointer_button_down_on() as u8 as f32, 0.06);
-    let rect = rect.translate(vec2(0.0, -h)).shrink(press * 1.5);
+    let size = vec2(width.unwrap_or_else(|| (galley.size().x + icon_w + 36.0).max(64.0)), 40.0);
+    let (base, resp) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    let resp = if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp };
+    let st = states(&ctx, &resp, label, enabled);
+    let name = if label.is_empty() { ic.map_or("Button", icon_name) } else { label };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    let r = lifted(&ctx, base, &st);
+    let (px, rad) = (px(&ctx), 10.0);
     let pa = ui.painter();
+    focus_ring(pa, p, r, rad, &st);
+    let fg = match kind {
+        Kind::Primary => p.on_accent,
+        Kind::Danger => p.danger,
+        _ => p.text2.lerp_to_gamma(p.text, st.h),
+    };
     match kind {
         Kind::Primary => {
-            if h > 0.0 {
-                pa.add(p.shadow((10.0 + 6.0 * h) as u8, 3).as_shape(rect, 10.0));
-            }
-            pa.rect_filled(rect, 10.0, p.accent.lerp_to_gamma(Color32::WHITE, 0.14 * h));
+            let glow = if p.dark { 0.12 + 0.38 * st.h } else { 0.10 + 0.25 * st.h };
+            pa.add(Shadow { offset: [0, 3], blur: (8.0 + 10.0 * st.h) as u8, spread: 0, color: p.accent.gamma_multiply(glow) }.as_shape(r, rad));
+            let tune = |c: Color32| c.lerp_to_gamma(Color32::WHITE, 0.12 * st.h).lerp_to_gamma(Color32::BLACK, 0.16 * st.pr);
+            let (c1, c2) = (tune(p.accent), tune(p.accent2));
+            // the border is the lighter hue of the same gradient; the fill sits inside it
+            pa.rect_stroke(r, rad, Stroke::new(px, c1.lerp_to_gamma(Color32::WHITE, 0.45)), StrokeKind::Inside);
+            pa.add(gradient_f(r.shrink(px), rad - px, c1, c2, false, 1.0, px));
+            pa.line_segment([pos2(r.left() + rad, r.top() + px * 1.5), pos2(r.right() - rad, r.top() + px * 1.5)], Stroke::new(px, Color32::from_white_alpha(80)));
         }
         Kind::Outline | Kind::Danger => {
-            let edge = if kind == Kind::Danger { p.danger } else { p.card_border };
-            pa.rect_filled(rect, 10.0, p.active.gamma_multiply(0.8 * h));
-            pa.rect_stroke(rect, 10.0, Stroke::new(1.0, edge.lerp_to_gamma(p.accent, 0.5 * h * (kind == Kind::Outline) as u8 as f32)), StrokeKind::Inside);
+            let danger = kind == Kind::Danger;
+            let tint = if danger { p.danger } else { p.active };
+            pa.rect_filled(r, rad, tint.gamma_multiply(if danger { 0.16 * st.h } else { 0.6 * st.h }));
+            pa.rect_filled(r, rad, Color32::from_black_alpha((50.0 * st.pr) as u8));
+            let edge = if danger { p.danger.gamma_multiply(0.7 + 0.3 * st.h) } else { p.card_border.lerp_to_gamma(p.focus, st.h) };
+            pa.rect_stroke(r, rad, Stroke::new(px, edge), StrokeKind::Inside);
         }
         Kind::Ghost => {
-            pa.rect_filled(rect, 10.0, p.active.gamma_multiply(h));
+            pa.rect_filled(r, rad, p.active.gamma_multiply(st.h));
+            pa.rect_filled(r, rad, Color32::from_black_alpha((40.0 * st.pr) as u8));
         }
     }
-    let mut x = rect.center().x - (galley.size().x + icon_w) / 2.0;
+    let mut x = r.center().x - (galley.size().x + icon_w) / 2.0;
     if let Some(i) = ic {
-        icon(pa, i, pos2(x + 9.0, rect.center().y), 18.0, fg);
+        icon(pa, i, pos2(x + 9.0, r.center().y), 18.0, fg);
         x += icon_w;
     }
-    pa.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
+    pa.galley_with_override_text_color(pos2(x, r.center().y - galley.size().y / 2.0), galley, fg);
     resp
 }
 
 /// Switch with a gradient track and a sliding knob.
-pub fn toggle(ui: &mut Ui, p: &Pal, on: &mut bool) -> Response {
+pub fn toggle(ui: &mut Ui, p: &Pal, on: &mut bool, name: &str) -> Response {
+    let ctx = ui.ctx().clone();
     let (rect, mut resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
+    let enabled = ui.is_enabled();
     let resp_c = resp.clone().on_hover_cursor(CursorIcon::PointingHand);
     if resp_c.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
+    let st = states(&ctx, &resp, "", enabled);
+    let value = *on;
+    resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, value, name));
+    let t = ctx.animate_bool_with_time(resp.id, *on, 0.16);
+    let rect = snap(&ctx, rect);
     let pa = ui.painter();
-    pa.rect_filled(rect, 12.0, p.border.lerp_to_gamma(p.muted, 0.35));
+    focus_ring(pa, p, rect, 12.0, &st);
+    pa.rect_filled(rect, 12.0, p.border.lerp_to_gamma(p.muted, 0.35 + 0.2 * st.h));
     if t > 0.0 {
-        pa.add(violet_cyan(p, rect, 12.0, t));
+        pa.add(accent_fill(p, rect, 12.0, t));
     }
     let x = lerp((rect.left() + 12.0)..=(rect.right() - 12.0), t);
-    pa.add(p.shadow(6, 1).as_shape(Rect::from_center_size(pos2(x, rect.center().y), vec2(18.0, 18.0)), 9.0));
-    pa.circle_filled(pos2(x, rect.center().y), 9.0, Color32::WHITE);
+    let kr = 9.0 + 0.6 * st.h;
+    pa.add(p.shadow(6, 1).as_shape(Rect::from_center_size(pos2(x, rect.center().y), vec2(2.0 * kr, 2.0 * kr)), kr));
+    pa.circle_filled(pos2(x, rect.center().y), kr, if t > 0.5 { p.on_accent.lerp_to_gamma(Color32::WHITE, 0.92) } else { Color32::WHITE });
     resp
 }
 
 /// Pill-shaped suggestion. Returns true when clicked.
 pub fn chip(ui: &mut Ui, p: &Pal, text: &str) -> bool {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), p.text2);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 34.0), Sense::click());
+    let ctx = ui.ctx().clone();
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), Color32::WHITE);
+    let (base, resp) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 34.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let h = ui.ctx().animate_value_with_time(resp.id, resp.hovered() as u8 as f32, 0.12);
-    let rect = rect.translate(vec2(0.0, -h));
+    let st = states(&ctx, &resp, text, true);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+    let r = lifted(&ctx, base, &st);
     let pa = ui.painter();
-    pa.rect_filled(rect, 17.0, p.active.gamma_multiply(h));
-    pa.rect_stroke(rect, 17.0, Stroke::new(1.0, p.border.lerp_to_gamma(p.accent, h)), StrokeKind::Inside);
-    pa.galley(pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, p.text2);
+    focus_ring(pa, p, r, 17.0, &st);
+    pa.rect_filled(r, 17.0, p.active.gamma_multiply(0.7 * st.h));
+    pa.rect_filled(r, 17.0, Color32::from_black_alpha((50.0 * st.pr) as u8));
+    pa.rect_stroke(r, 17.0, Stroke::new(px(&ctx), p.card_border.lerp_to_gamma(p.focus, st.h)), StrokeKind::Inside);
+    pa.galley_with_override_text_color(pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0), galley, p.text2.lerp_to_gamma(p.text, st.h));
     resp.clicked()
+}
+
+/// Small pill, in `color` (the amber "Cancel" in the pending strip). Returns true when clicked.
+pub fn pill(ui: &mut Ui, color: Color32, text: &str) -> bool {
+    let ctx = ui.ctx().clone();
+    let galley = ui.painter().layout_no_wrap(text.to_string(), semibold(13.0), color);
+    let (base, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 26.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let st = states(&ctx, &resp, text, true);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+    let r = lifted(&ctx, base, &st);
+    let pa = ui.painter();
+    pa.rect_filled(r, 13.0, color.gamma_multiply(0.10 + 0.20 * st.h));
+    pa.rect_filled(r, 13.0, Color32::from_black_alpha((50.0 * st.pr) as u8));
+    pa.rect_stroke(r, 13.0, Stroke::new(px(&ctx), color), StrokeKind::Inside);
+    pa.galley_with_override_text_color(pos2(r.left() + 13.0, r.center().y - galley.size().y / 2.0), galley, color);
+    resp.clicked()
+}
+
+/// A dropdown whose arrow turns when it opens. Returns the index that was picked, if any.
+pub fn dropdown(ui: &mut Ui, p: &Pal, salt: &str, name: &str, items: &[&str], selected: usize) -> Option<usize> {
+    let ctx = ui.ctx().clone();
+    let (base, resp) = ui.allocate_exact_size(vec2(180.0, 36.0), Sense::click());
+    let enabled = ui.is_enabled();
+    let resp = if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp };
+    let pid = ui.make_persistent_id(("dropdown", salt));
+    let open = Popup::is_id_open(&ctx, pid);
+    let st = states(&ctx, &resp, "", enabled && !open);
+    resp.widget_info(|| WidgetInfo::labeled(Role::ComboBox, enabled, name));
+    let turn = ctx.animate_bool_with_time(resp.id.with("open"), open, 0.16);
+    let r = snap(&ctx, base);
+    let pa = ui.painter();
+    focus_ring(pa, p, r, 10.0, &st);
+    pa.rect_filled(r, 10.0, p.input.lerp_to_gamma(p.active, 0.6 * st.h.max(turn)));
+    let edge = p.card_border.lerp_to_gamma(p.focus, st.h.max(turn));
+    pa.rect_stroke(r, 10.0, Stroke::new(px(&ctx), edge), StrokeKind::Inside);
+    pa.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, items.get(selected).copied().unwrap_or(""), FontId::proportional(14.0), p.text);
+    // the chevron points down, and turns up while the menu is open
+    let c = pos2(r.right() - 18.0, r.center().y);
+    let a = turn * std::f32::consts::PI;
+    let rot = |x: f32, y: f32| c + vec2(x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos());
+    pa.add(Shape::line(vec![rot(-4.5, -2.0), rot(0.0, 2.5), rot(4.5, -2.0)], Stroke::new(1.8, p.text2)));
+    let mut picked = None;
+    Popup::menu(&resp).id(pid).width(180.0).show(|ui| {
+        for (i, it) in items.iter().enumerate() {
+            if ui.selectable_label(i == selected, RichText::new(*it).size(14.0)).clicked() {
+                picked = Some(i);
+            }
+        }
+    });
+    picked
 }
 
 /// Gradient progress bar with a slow shimmer while `busy`.
@@ -469,20 +725,20 @@ pub fn progress(ui: &mut Ui, p: &Pal, frac: f32, busy: bool) {
     let pa = ui.painter();
     pa.rect_filled(rect, 5.0, p.border);
     let fill = Rect::from_min_size(rect.min, vec2((rect.width() * frac.clamp(0.0, 1.0)).max(10.0), rect.height()));
-    pa.add(violet_cyan(p, fill, 5.0, 1.0));
+    pa.add(accent_fill(p, fill, 5.0, 1.0));
     if busy {
         let t = ui.input(|i| i.time) as f32;
         let band = 60.0;
         let x = fill.left() + ((t * 0.7) % 1.0) * (fill.width() + band) - band;
         let sh = Rect::from_x_y_ranges(x.max(fill.left())..=(x + band).min(fill.right()), fill.y_range());
         if sh.width() > 1.0 {
-            pa.rect_filled(sh, 5.0, Color32::from_white_alpha(40));
+            pa.rect_filled(sh, 5.0, Color32::from_white_alpha(46));
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
-/// Surface with a border, soft shadow and a faint highlight on the top edge.
+/// Surface with a border, soft shadow and a thin accent hairline along the top edge.
 pub fn card<R>(ui: &mut Ui, p: &Pal, border: Color32, fill: Color32, shadow: bool, inner: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     card_m(ui, p, border, fill, shadow, 16, inner)
 }
@@ -496,10 +752,18 @@ pub fn card_m<R>(ui: &mut Ui, p: &Pal, border: Color32, fill: Color32, shadow: b
         .inner_margin(Margin::same(margin))
         .shadow(if shadow { p.shadow(22, 6) } else { Shadow::NONE });
     let r = f.show(ui, inner);
-    if p.dark {
-        let rc = r.response.rect;
-        ui.painter().line_segment([rc.left_top() + vec2(14.0, 1.0), rc.right_top() + vec2(-14.0, 1.0)], Stroke::new(1.0, Color32::from_white_alpha(16)));
+    // cockpit hairline: accent at the left, fading out to the right
+    let rc = r.response.rect;
+    let y = rc.top() + 1.0;
+    let (x0, x1) = (rc.left() + 16.0, (rc.right() - 16.0).max(rc.left() + 20.0));
+    let a = if p.dark { 0.55 } else { 0.35 };
+    let mut m = Mesh::default();
+    for (pt, c) in [(pos2(x0, y), p.accent.gamma_multiply(a)), (pos2(x1, y), Color32::TRANSPARENT), (pos2(x1, y + 1.0), Color32::TRANSPARENT), (pos2(x0, y + 1.0), p.accent.gamma_multiply(a))] {
+        m.colored_vertex(pt, c);
     }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    ui.painter().add(Shape::mesh(m));
     r
 }
 
@@ -535,29 +799,50 @@ pub fn centered<R>(ui: &mut Ui, max_w: f32, add: impl FnOnce(&mut Ui) -> R) -> R
     ui.scope_builder(UiBuilder::new().max_rect(col), add).inner
 }
 
-/// The seven-bar waveform from the README banner.
+// ---------- the PC Pilot mark ----------
+
+/// The brand mark: an accent-gradient tile with a dark paper-plane heading arrow and two trail dashes.
+pub fn mark(pa: &Painter, rect: Rect, p: &Pal, opacity: f32) {
+    pa.add(gradient(rect, rect.width() * 0.26, p.accent, p.accent2, false, opacity));
+    let u = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
+    let ink = p.on_accent.gamma_multiply(opacity);
+    pa.add(Shape::convex_polygon(vec![u(0.80, 0.20), u(0.19, 0.50), u(0.43, 0.58)], ink, Stroke::NONE));
+    pa.add(Shape::convex_polygon(vec![u(0.80, 0.20), u(0.43, 0.58), u(0.52, 0.83)], ink.gamma_multiply(0.78), Stroke::NONE));
+    let w = Stroke::new((rect.width() * 0.05).max(1.0), ink.gamma_multiply(0.5));
+    pa.line_segment([u(0.13, 0.70), u(0.27, 0.70)], w);
+    pa.line_segment([u(0.19, 0.80), u(0.31, 0.80)], w);
+}
+
+/// The mark at `size`. With `glow` (the empty state) a faint horizon and a radar sweep turn behind it, but only
+/// while the window has focus, so nothing repaints in the background.
 pub fn logo(ui: &mut Ui, p: &Pal, size: f32, animate: bool, glow: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size * if glow { 1.5 } else { 1.0 }, size), Sense::hover());
-    let animate = animate && ui.input(|i| i.focused); // nothing moves (and nothing repaints) in a background window
-    let t = if animate { ui.input(|i| i.time) as f32 } else { 0.4 };
-    let pa = ui.painter();
+    let (rect, _) = ui.allocate_exact_size(vec2(size * if glow { 2.2 } else { 1.0 }, size), Sense::hover());
+    let live = animate && ui.input(|i| i.focused);
+    let t = if live { ui.input(|i| i.time) as f32 } else { 0.7 };
     let c = rect.center();
     if glow {
-        for i in 0..14 {
-            pa.circle_filled(c, size * (0.8 - i as f32 * 0.045), p.accent.gamma_multiply(0.022 * if p.dark { 1.5 } else { 1.0 }));
+        let pa = ui.painter();
+        let radius = size * 1.25;
+        for k in 1..=3 {
+            pa.circle_stroke(c, radius * k as f32 / 3.0, Stroke::new(1.0, p.accent.gamma_multiply(if p.dark { 0.10 } else { 0.18 })));
         }
+        pa.line_segment([c - vec2(radius * 1.5, 0.0), c + vec2(radius * 1.5, 0.0)], Stroke::new(1.0, p.accent.gamma_multiply(if p.dark { 0.10 } else { 0.18 })));
+        let (steps, span, a0) = (28, 1.2f32, t * 0.9);
+        let mut m = Mesh::default();
+        m.colored_vertex(c, Color32::TRANSPARENT);
+        for i in 0..=steps {
+            let f = i as f32 / steps as f32;
+            let a = a0 - span * f;
+            let alpha = (if p.dark { 0.22 } else { 0.30 }) * (1.0 - f).powf(1.6);
+            m.colored_vertex(c + vec2(a.cos(), a.sin()) * radius, p.accent.gamma_multiply(alpha));
+        }
+        for i in 0..steps as u32 {
+            m.add_triangle(0, 1 + i, 2 + i);
+        }
+        pa.add(Shape::mesh(m));
     }
-    let base = [40.0f32, 64.0, 92.0, 120.0, 92.0, 64.0, 40.0];
-    let (bw, gap) = (size * 0.1, size * 0.067);
-    let total = 7.0 * bw + 6.0 * gap;
-    for (i, b) in base.iter().enumerate() {
-        let phase = [0.0f32, 0.25, 0.5, 0.15, 0.65, 0.4, 0.8][i];
-        let k = if animate { 0.3 + 0.7 * (0.5 + 0.5 * ((t - phase) * std::f32::consts::TAU / 1.3).sin()) } else { 1.0 };
-        let h = size * 0.8 * (b / 120.0) * k;
-        let x = c.x - total / 2.0 + i as f32 * (bw + gap);
-        pa.add(gradient(Rect::from_min_size(pos2(x, c.y - h / 2.0), vec2(bw, h)), bw / 2.0, p.accent2, p.accent, true, 1.0));
-    }
-    if animate {
+    mark(ui.painter(), Rect::from_center_size(c, vec2(size, size)), p, 1.0);
+    if live {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
@@ -582,17 +867,11 @@ pub fn pulse_dot(ui: &mut Ui, p: &Pal) {
     ui.painter().circle_filled(rect.center(), 4.5, p.warn.gamma_multiply(0.55 + 0.45 * k));
 }
 
-/// Small pill used for "Cancel" in the pending strip. Returns true when clicked.
-pub fn pill(ui: &mut Ui, color: Color32, text: &str) -> bool {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), semibold(13.0), color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 26.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let h = ui.ctx().animate_value_with_time(resp.id, resp.hovered() as u8 as f32, 0.12);
-    let pa = ui.painter();
-    pa.rect_filled(rect, 13.0, color.gamma_multiply(0.22 * h));
-    pa.rect_stroke(rect, 13.0, Stroke::new(1.0, color), StrokeKind::Inside);
-    pa.galley(pos2(rect.left() + 13.0, rect.center().y - galley.size().y / 2.0), galley, color);
-    resp.clicked()
+/// A small status LED: green ready, amber working or pending, red error.
+pub fn led(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 7.0, color.gamma_multiply(0.18));
+    ui.painter().circle_filled(rect.center(), 4.0, color);
 }
 
 // ---------- the tool rows (first run and Settings) ----------
@@ -630,21 +909,17 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
             let narrow = ui.available_width() < 520.0;
             let controls = |ui: &mut Ui, tp: &mut crate::actions::ToolPref, changed: &mut bool| {
                 let mut on = tp.enabled;
-                if toggle(ui, p, &mut on).changed() {
+                if toggle(ui, p, &mut on, name).changed() {
                     tp.enabled = on;
                     *changed = true;
                 }
                 if *key != "schedule" {
                     ui.add_enabled_ui(tp.enabled, |ui| {
-                        let label = if tp.confirm == Confirm::Ask { "Ask every time" } else { "Do it without asking" };
-                        ComboBox::from_id_salt(*key).selected_text(RichText::new(label).size(14.0)).width(170.0).show_ui(ui, |ui| {
-                            for (c, t) in [(Confirm::Ask, "Ask every time"), (Confirm::Allow, "Do it without asking")] {
-                                if ui.selectable_label(tp.confirm == c, t).clicked() {
-                                    tp.confirm = c;
-                                    *changed = true;
-                                }
-                            }
-                        });
+                        let sel = if tp.confirm == Confirm::Ask { 0 } else { 1 };
+                        if let Some(i) = dropdown(ui, p, key, &format!("{name} confirmation"), &["Ask every time", "Do it without asking"], sel) {
+                            tp.confirm = if i == 0 { Confirm::Ask } else { Confirm::Allow };
+                            *changed = true;
+                        }
                     });
                 }
             };
@@ -652,13 +927,13 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
                 let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
                 let tint = if enabled { p.accent } else { p.muted };
                 ui.painter().circle_filled(r.center(), 17.0, tint.gamma_multiply(0.18));
-                icon(ui.painter(), *ic, r.center(), 19.0, if enabled { p.accent2 } else { p.muted });
-                let text_w = if narrow { ui.available_width() } else { (ui.available_width() - if *key == "schedule" { 64.0 } else { 252.0 }).max(120.0) };
+                icon(ui.painter(), *ic, r.center(), 19.0, if enabled { p.accent_ink } else { p.muted });
+                let text_w = if narrow { ui.available_width() } else { (ui.available_width() - if *key == "schedule" { 64.0 } else { 258.0 }).max(120.0) };
                 ui.vertical(|ui| {
                     ui.set_width(text_w);
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(*name).font(semibold(15.0)).color(p.text));
-                    ui.label(RichText::new(*line).size(12.5).color(p.text2));
+                    label(ui, RichText::new(*name).font(semibold(15.0)).color(p.text));
+                    label(ui, RichText::new(*line).size(12.5).color(p.text2));
                     if narrow {
                         ui.horizontal(|ui| controls(ui, tp, &mut changed));
                     }
@@ -670,4 +945,63 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
         });
     }
     changed
+}
+
+// ---------- contrast ----------
+
+/// WCAG relative luminance and contrast ratio.
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lin = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let l = |c: Color32| 0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b());
+    let (la, lb) = (l(a), l(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_contrast_meets_wcag_in_both_themes() {
+        for dark in [true, false] {
+            let p = Pal::new(dark);
+            let name = if dark { "Night Flight" } else { "Daylight" };
+            // body text (4.5:1) on every surface it appears on
+            for (surf, sn) in [(p.bg, "bg"), (p.sidebar, "sidebar"), (p.panel, "panel"), (p.header, "header"), (p.card, "card"), (p.input, "input"), (p.active, "active")] {
+                for (fg, fname) in [(p.text, "text"), (p.text2, "text2"), (p.muted, "muted")] {
+                    let c = contrast(fg, surf);
+                    // muted captions are small text too, so they need 4.5:1 on the surfaces they sit on (not on the selected row)
+                    if fname == "muted" && sn == "active" {
+                        continue;
+                    }
+                    assert!(c >= 4.5, "{name}: {fname} on {sn} is {c:.2}:1");
+                }
+            }
+            // text on the bright accent gradient, at both ends and the middle
+            let mid = p.accent.lerp_to_gamma(p.accent2, 0.5);
+            for (bgc, n) in [(p.accent, "accent"), (p.accent2, "accent2"), (mid, "mid")] {
+                let c = contrast(p.on_accent, bgc);
+                assert!(c >= 4.5, "{name}: button text on {n} is {c:.2}:1");
+            }
+            // status colours as text on a card, and amber on its strip
+            for (fg, n) in [(p.ok, "ok"), (p.danger, "danger")] {
+                let c = contrast(fg, p.card);
+                assert!(c >= 4.5, "{name}: {n} on card is {c:.2}:1");
+            }
+            assert!(contrast(p.warn, p.warn_bg) >= 4.5, "{name}: amber on its strip");
+            assert!(contrast(p.warn, p.panel) >= 4.5, "{name}: amber on panel");
+            // large text (titles) and UI parts need 3:1
+            for surf in [p.bg, p.panel, p.card] {
+                assert!(contrast(p.text, surf) >= 3.0);
+                assert!(contrast(p.accent_ink, surf) >= 3.0, "{name}: accent ink on a surface is {:.2}:1", contrast(p.accent_ink, surf));
+                assert!(contrast(p.focus, surf) >= 3.0, "{name}: focus ring on a surface is {:.2}:1", contrast(p.focus, surf));
+            }
+            // a control's own border (the Cancel button) against the panel it sits on
+            assert!(contrast(p.card_border, p.panel) >= 1.4, "{name}: neutral button border is invisible");
+        }
+    }
 }
