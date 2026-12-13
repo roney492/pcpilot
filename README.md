@@ -18,7 +18,7 @@
   <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=FFB020&labelColor=0E1729"></a>
 </p>
 
-**[Download](https://github.com/roney492/pcpilot/releases/latest)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
+**[Download](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
 
 <img src="assets/divider.svg" alt="" width="100%">
 
@@ -111,7 +111,7 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 You need Windows 10 or 11 (64-bit), a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
 
-1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases/latest) page.
+1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
 2. Double-click it. On first run, tick the things you want it to do.
 3. Click **Download model** (once, ~1 GB), then say what you want.
 
