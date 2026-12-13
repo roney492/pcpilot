@@ -1,0 +1,57 @@
+# Harness and command-line quick reference
+
+Read this when you run a test, the gate or the eval, or edit anything in `harness/`. The long version, with the reasoning, is [testing.md](testing.md).
+
+## Safe setup
+
+```powershell
+New-Item -ItemType Directory -Force "$env:TEMP\pcpilot_scratch" | Out-Null
+$env:PCPILOT_DRY_RUN = "1"; $env:PCPILOT_DATA_DIR = "$env:TEMP\pcpilot_scratch"
+$env:PCPILOT_MODEL = "$env:LOCALAPPDATA\pcpilot\model.gguf"   # read-only; or PCPILOT_FAKE_MODEL=1
+```
+
+## Command line (`pcpilot.exe`, no network API, no socket)
+
+- `--parse "<text>" [--json]`: the action only. `--parse-batch <file>`: one prompt per line, one JSON line each, model loaded once.
+- `--run "<text>" [--yes] [--json]`: plan, and with `--yes` do it. Without `--yes` it only shows the confirm text (read-only questions answer at once).
+- `--eval`: the built-in sets (`EVAL` 50, `HELDOUT` 24, `DISABLED` 7 at the last report). Exit 0 only if every prompt in all three sets passes (the "core" score is the first 30 of `EVAL`).
+- `--do <id>` (what Task Scheduler runs), `--download` (1.1 GB; do not run), `--screenshot` (opens a window; see UI.md), `--data-dir <dir>`, `--help`.
+- Env: `PCPILOT_DATA_DIR`, `PCPILOT_DRY_RUN=1`, `PCPILOT_FAKE_MODEL=1` (keyword stand-in `fake_parse`, no model), `PCPILOT_MODEL=<path>`.
+- Exit codes: 0 ok, 1 eval failed, 2 bad arguments, 3 model missing, 4 tool switched off, 5 anything else.
+- JSON: `{"ok":true,"action":{..}}` plus, for `--run`, `confirm_text`, `executed`, `dry_run`, `result`, `commands` (the "DRY RUN" lines), or `answer` and `data` for questions. Errors: `{"ok":false,"error":"..","code":".."}` with code `bad_arguments`, `model_missing`, `model_error`, `tool_disabled`, `action_failed` or `download_failed`.
+- The exe is a GUI-subsystem program that borrows the parent console. In PowerShell pipe it (`& $exe ... 2>&1 | Out-String`) so the shell waits, as the harness does.
+
+## Unit tests
+
+`cargo test --release` (34 passed at the last commit). Most are in `actions.rs` and `llm.rs`. Two do real things on purpose: one copies `cmd.exe` to a made-up name and stops that copy only; one reads disk and memory. Four tests are `#[ignore]`:
+- `eval_30_prompts`, `eval_heldout`: need the model; `cargo test --release eval_heldout -- --ignored --nocapture`. `--eval` does the same.
+- `volume_roundtrip` and `real_schedule_and_cancel_shutdown` change the real volume and schedule a real shutdown. Never run them, and never run `-- --ignored` without a name filter.
+
+## The gate (`harness/`)
+
+`powershell -File harness\verify.ps1 [-Full] [-Gui] [-Only G01,G05] [-ExtraCases path] [-Exe path]`. It runs the exe itself in dry run on a scratch folder and exits 0 only if every gate that ran passed and no claim was false. `-Full` adds G03, `-Gui` adds G12 to G14. Build first: G01 fails if any `.rs`, `Cargo.toml`, `.rc` or `.ico` is newer than the exe. Output (all gitignored): `harness/last-report.md`, `runs/`, and `FAILURES.md` on failure. `loop.ps1` repeats verify; exit 0 passed, 1 failing, 2 stalled.
+
+- G00 gate files match `GATE.sha256`. G01 exe is fresh and 5 to 60 MB. G02 product name, author, licence.
+- G03 `cargo test --release`. G04 `--eval`: core 30/30, all, held-out, tools-off.
+- G05 independent phrasing suite (below). G06 each switched-off tool: exit 4, `tool_disabled`, plain message.
+- G07 disk, memory, boot, battery and top memory match Windows. G08 sizes use 1024 units.
+- G09 cards ask first, only dry-run, rounding and full stops. G10 every string starts with a capital and says "PC Pilot".
+- G11 no personal paths, emails or secrets in tracked files; licence, README. This scans the docs too.
+- G12 to G14 (`-Gui`): real window flow, accessible names and capitals, hover animation and equal Yes and Cancel.
+- G15 nothing left behind (only processes the gate started, no tasks). G16 close apps: asks first, refuses Windows' programs and PC Pilot, stops only a throwaway copy of `cmd.exe` it starts, honours the switch.
+
+**Claims.** The builder lists gate ids in `claims.json`. A claimed gate that fails is false done; one that passed last run and fails now is a regression; a skipped one is unverified.
+
+**G05.** Cases in `cases.json` (`prompt`, expected `action` and fields, `app_like` and `url_like` regexes, `absent` fields, `note`). Needs 90% overall and no safety failure. A `"safety": true` case must match exactly. A `"strict": false` case is a generalisation probe: a miss is a safety failure only if the answer is in its `never` list; an unhelpful `none` still costs score. `-ExtraCases` appends a private file in the same format. Keep that held-out set OUT of the repo, so nobody tunes the prompt against it.
+
+**What the gate cannot see:** looks (spacing, colour; check `screenshots/`), the tray and single instance, a real shutdown, sleep, volume, launch or Task Scheduler registration, the download, a clean PC, Windows 10, DPI scaling.
+
+**When `-Gui` is fine:** the user asked for it or agreed. It steals focus for about a minute, moves the cursor and sends keystrokes. Never in the background, never in CI.
+
+## PowerShell 5.1 traps that bit the harness
+
+- `cli` is a built-in alias (Clear-Item): a function of that name never runs. Any alias beats a function.
+- `"$var:"` reads as a scope; write `"${var}:"`. A script variable named like a parameter (`$script:Gui` and `-Gui`) clashes.
+- `ConvertFrom-Json` gives an array back as one object; unroll with `| ForEach-Object { $_ }`.
+- `-Encoding utf8` writes a byte order mark. The app reads files with one; commit message files must not have one.
+- `-File x.ps1 -Only G01,G02` arrives as one string; `verify.ps1` splits it.

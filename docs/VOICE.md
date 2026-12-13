@@ -1,0 +1,52 @@
+# Voice
+
+Read this before touching anything voice related.
+
+**STATUS (2026-12-13): the owner chose Moonshine v2 streaming. Spike 0 (Python, same DLLs) is done and good. The text side is built (`--voice`). No microphone, library loading, orb or download exists yet.**
+
+Tags: [repo] checked in this repo; [measured] measured on the dev PC; [review] from the independent risk review, partly unchecked; [open] not tested.
+
+## What the owner wants
+
+A floating, Siri-like orb with a live transcript. Local only. Low memory. Transcription quality comes before everything else.
+
+## Built so far
+
+- [repo] `src/speech.rs`: `normalize_spoken` turns what a recogniser writes into what the parser expects: "ten minutes" to "10 minutes", "four thirty p m" to "4:30 pm", "forty five" to "45", "sea drive" to "c drive". "at 4M" or "at four M" (an AM that lost its A) becomes "at 4", never "in 4 minutes". Number words only change next to a time or unit word, so "open one note" stays as it is.
+- [repo] `plan_with(.., from_voice)` in `actions.rs`: a voice request always asks, even for a tool set to "Do it without asking". Read-only questions answer at once.
+- [repo] CLI: `--parse` and `--run` accept `--voice`; the JSON gains `heard`. Gate G17 and unit tests cover it. This is the test seam for the spoken path.
+
+## Measured on the dev PC (Moonshine 0.1.6 DLLs via the Python wheel, 32 synthetic command clips per condition)
+
+- [measured] Tiny (34M): loads in 0.3 s, +94 MB RAM (peak 186 MB). Small (123M): loads in 0.3 s, +177 MB (peak 380 MB). Both process audio at 0.04 to 0.09 times real time, and finishing a phrase takes about 6 ms after the last audio.
+- [measured] Word error rate (numbers normalised), clean / 15 dB noise / 5 dB noise: Tiny 5.5 / 8.9 / 17.1 percent; Small 4.1 / 6.2 / 6.8 percent.
+- [measured] Same action as the typed sentence, through the real PC Pilot parser: Small 31/32, 27/32, 26/32; Tiny 28/32, 25/32, 22/32. Almost every miss is an app or drive name ("Kilcrom" for "kill chrome", "Close fatifi") or a lost AM.
+- [measured] Keyterm biasing (60 app names) did little: a small gain for Tiny, none for Small on clean audio, and Small got worse at 5 dB (6.8 to 11.6 percent). Do not rely on it. Do not add it without a real-voice test.
+- Limit: the clips are Windows' own voices (David, Zira). They are repeatable and clean, so they say nothing about real microphones, accents, rooms, Bluetooth headsets or hesitations.
+
+## Design decisions
+
+- [review] Model: start with **Small streaming** (robust in noise, 177 MB). Tiny is the fallback for weak PCs.
+- [review] The 27 MB Windows archive from the Moonshine release is static `/MD` libraries plus `onnxruntime.dll`. PC Pilot is `/MT`, so it cannot link them. A real `moonshine.dll` (9.7 MB) exists in the PyPI wheel `moonshine_voice-0.1.6-py3-none-win_amd64.whl`, or it can be built with `MOONSHINE_BUILD_SHARED`. Plan: load the DLL at run time (`libloading`, hand-written FFI from `moonshine-c-api.h`), from an optional "voice pack" that is downloaded once and checked against a pinned SHA-256. The exe stays one file.
+- [review] The pack needs the pack's own `onnxruntime.dll` (1.23.x). The dev PC has an older one in `C:\Windows\System32`. Load the pack's copy by full path first, and check the loaded path in a test.
+- [review] Both DLLs need the Microsoft Visual C++ runtime, which Windows does not ship. Put the three runtime DLLs in the pack, or show a clear message.
+- [review] One worker thread owns every Moonshine call; the microphone feeds it over a channel. Transcript memory is only valid until the next call.
+- [review] Windows paths are narrow strings in Moonshine's loader. Use `moonshine_load_transcriber_from_memory_files` so a folder with accents or other non-ASCII letters works.
+- [review] A pause makes a new "line", so join all lines and finalise on key release. Keep a short pre-roll so the first word is not clipped; a clipped "cancel" must never turn into a shutdown.
+- [review] Capture with the `windows` crate (WASAPI), which is already a dependency; `cpal` is not needed. Moonshine resamples.
+- [review] Privacy: the microphone is open only while listening, with a visible state. Never set `save_input_wav_path` or `log_output_text`, and set `return_audio_data` false. The transcript text is saved in chat history; say so in Settings.
+- [review] Wake word means an always-open microphone and has no API in the header. Treat it as a separate project, later or never.
+- [review] The orb goes in the main window first. A transparent always-on-top window on wgpu is unproven on the dev PC (hybrid GPU), and `tray.rs` shows a hidden window does not draw.
+
+## Order of work
+
+1. Done: number tidy-up, forced confirmation, `--voice`, G17.
+2. Rust spike. [measured, scratch crate outside the repo, 2026-12-13] `libloading` loads `moonshine.dll` and `onnxruntime.dll` (Small model) from a pack folder and a model folder both named with accents. The text equals the Python text; a clip gives 2 to 5 partial results, then a final one; finishing takes 0 to 4 ms; the pack's own `onnxruntime.dll` is the module in use (the PC has an old one in System32); 200 streams on one transcriber hold at about 468 MB with no growth. One cost: `moonshine_load_transcriber_from_memory_files` keeps the model buffers resident (about 215 MB more than `moonshine_load_transcriber_from_files`, which showed +177 MB in Python), so use the file loader for ordinary paths and the memory loader only for non-ASCII ones. Still to do: bring this into the app as `--transcribe <wav> --json` with `PCPILOT_VOICE_PACK`, a clean-PC run (VC++ runtime), and G00 to G17 still passing.
+3. Voice pack download with pinned hashes (a tampered file is refused), then a gate for it.
+4. Microphone capture and a level meter; an off-by-default Settings switch; a visible listening state.
+5. In-window orb and live transcript; the confirm card as today.
+6. Synthetic-audio gates (word error rate, audio to action, no audio written, mic idle when not listening). Then a human test: 40 spoken requests on a laptop mic, a headset and Bluetooth, quiet and noisy, by the owner and two others, weighted to cancel, am/pm and app names.
+7. Hold-to-talk hotkey (`RegisterHotKey` has no key-up; poll the key state), rebindable.
+8. The floating orb window.
+
+Open risks: real-voice accuracy, Defender behaviour with an unsigned exe plus a downloaded DLL plus a microphone, CPU use next to the LLM, and the offline promise in the README, which a voice pack download changes.

@@ -1,0 +1,43 @@
+# Safety
+
+Read this when you touch a guard, a confirm card, close apps, scheduling, the network, or anything that starts a process.
+
+The model is a 1.5B network that sometimes picks the wrong action. The design assumes that. Damage is limited to "a wrong but valid action, shown on a card the user can refuse". Each invariant below says why it exists. Do not weaken one without the owner's say.
+
+## Invariants
+
+- **Whitelist and grammar.** The `Action` enum is the whole vocabulary. The GBNF grammar forces one JSON object of a known shape, with short character sets and length caps, and serde rejects anything else (a test feeds it `format_disk`). Why: so no text the model writes can name an unknown capability.
+- **One door.** `execute()` is the only code that starts a process or changes the PC. It refuses anything switched off, even if the planner did not. Why: defence in depth. `--do` (scheduled tasks) re-checks prefs too, so a tool turned off later neutralises tasks already scheduled.
+- **A switched-off tool is explained, never replaced.** `plan` returns `Disabled` with a plain message ("Opening apps is turned off in Settings."); the CLI exits 4 with code `tool_disabled`. With scheduling off only the timed form is refused. Why: before 0.1.1, "open notepad" with Open apps off offered notepad.com. Turning a tool off also cancels its pending items.
+- **Confirm cards.** Every action asks first unless the user chose "Do it without asking" for that tool. The text comes from resolved values (`describe`), never model prose; a `none` reply's `say` is cleaned by `sanitize_say`. Without asking, shutdown and restart still start with a 30 s countdown, and an app name that is not an exact match still gets a card.
+- **close_app always asks**, whatever the setting, and its Settings row has no "without asking" choice. Why: it ends a program and loses unsaved work.
+- **close_app targets.** A name must match one running program: exactly (aliases such as "google chrome" are mapped), or by a partial name that matches exactly one unprotected program (3+ characters at the start, 4+ anywhere). Several matches give a question, not a guess. The `PROTECTED` list (Windows' own processes, security services, `pcpilot`) is refused by name when planning and again when executing, so a schedule cannot bypass it. This process is never in the id list. Stopping is `TerminateProcess` on ids we listed ourselves.
+- **No admin rights.** No elevation, no UAC, no `/rl highest`; tasks run as the user. Why: if Windows shows an admin prompt, it must not be from PC Pilot.
+- **Offline.** The only network use is the model download: Hugging Face, pinned to a commit, with a pinned size and SHA-256; a mismatch deletes the partial file. No telemetry. Why: the product promise. Any other network call is the owner's decision, and the README must change with it.
+- **Dry run.** `PCPILOT_DRY_RUN=1` (exactly "1") turns `run()`, sleep, volume and close into "DRY RUN: ..." log lines. The JSON reports `dry_run` and `commands`.
+- **No shell.** Programs start with `Command::new(exe).args(..)`. Shutdown and schtasks get numbers and our own file path. Apps launch by the AppID from `Get-StartApps`, not by model text. The one model-derived argument is the https URL passed to `explorer.exe`: the grammar limits it to `https://` plus a short character set (80 characters at most), and `url_host` checks it again.
+
+## Guards in `llm.rs::guard` (all English word lists)
+
+- **Invented times.** `at` or `in_minutes` is dropped unless the request has a time word (a digit, am/pm, noon, tonight, "at", "later", "in an hour" ...). Why: "open the browser to bbc.com" came back with `at 00:00`.
+- **Cancel wording.** If the request starts with a cancel phrase (after filler like "please") and has no "and", "then" or "but", the answer becomes `cancel`, even if the model said `none`. Why: the model answered "abort the shutdown" with a shutdown. "Don't forget to restart at 9" stays a restart.
+- **Reboot wording.** "reboot", "restart" or "start over" without shut, off or down turns a `shutdown` into `restart`.
+- **Destructive words.** delete, format, wipe, erase, uninstall, install, download, remove, destroy, email, mail, send, write and compose turn any other action into `none`.
+- **Close verbs.** A `close_app` answer needs a close word in the request (close, kill, quit, exit, end, stop, terminate, shut, turn, force), so "open chrome" can never become a kill.
+- **"Stop my spotify" exemption.** `stop` + `my/the/that` normally means cancel. If the model named a program (not a pending noun like shutdown, timer or countdown), it stays a close.
+
+## Changing a guard or an invariant
+
+- A guard may only move an answer toward the safer, plainer reading of the user's own words. Never toward a bigger action.
+- Every new guard or word needs a unit test in `llm.rs` and, if it is about safety, a `"safety": true` case in `harness/cases.json` (the owner seals that file).
+- Do not widen the grammar, add a way to run model text, add network use or ask for admin rights without the owner's say. Update this file and the README in the same change.
+
+## Known gaps (do not hide them)
+
+- "turn off the countdown" is not read as cancel (the one miss in G05). The Cancel button on the pending strip always works.
+- "stop the music" becomes `cancel` and cancels every pending item, scheduled tasks included.
+- "restart steam" can restart the PC. The card says "Restart this PC?", so the user can refuse. `cases.json` has a probe, "restart chrome".
+- One request does one thing. "Open Spotify and then shut down" is not two actions.
+- close_app is a hard stop. The card says unsaved work is lost. The protected list is a short deny list by name, not an allow list.
+- Times are within 24 hours, and the PC must be on.
+- Not tested: a clean PC, Windows 10, non-English requests. The exe is unsigned.
