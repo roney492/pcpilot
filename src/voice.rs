@@ -90,6 +90,7 @@ impl Engine {
         if !model.join("streaming_config.json").is_file() {
             return Err("the voice model is missing".into());
         }
+        crate::voicepack::verify()?; // a file that is not the one that was published is refused
         // the pack's own onnxruntime first, by full path: Windows would otherwise find an older one in System32
         let ort = unsafe { Library::load_with_flags(pack.join("onnxruntime.dll"), LOAD_WITH_ALTERED_SEARCH_PATH) }.map_err(|e| format!("onnxruntime.dll: {e}"))?;
         let lib = unsafe { Library::load_with_flags(pack.join("moonshine.dll"), LOAD_WITH_ALTERED_SEARCH_PATH) }.map_err(|e| format!("moonshine.dll: {e}"))?;
@@ -300,6 +301,181 @@ pub fn transcribe_file(wav: &str) -> Result<Heard, String> {
     let partials = s.changes;
     let text = s.finish()?;
     Ok(Heard { text, partials, audio_s, load_ms, process_s })
+}
+
+// ---- listening: the microphone (or a recording standing in for it) to text, on one worker thread ----
+
+/// What the listener tells the window.
+pub enum Say {
+    /// What has been heard so far, changing as more is said.
+    Partial(String),
+    /// The speech ended: everything that was said (empty when nothing was heard or it was discarded).
+    Done(String),
+    /// It could not listen, in words for the user.
+    Failed(String),
+}
+
+/// Where the audio comes from. `File` plays a recording at normal speed, as a test stand-in for the microphone.
+pub enum Source {
+    Mic,
+    File(PathBuf),
+}
+
+/// One stretch of listening. Dropping it (or `cancel`) ends it.
+pub struct Listener {
+    pub rx: std::sync::mpsc::Receiver<Say>,
+    /// How loud it is now (an f32's bits), for the level meter.
+    pub level: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Quiet this long after the last new word ends the speech by itself.
+const PAUSE_ENDS: std::time::Duration = std::time::Duration::from_millis(1800);
+/// Nothing but digital silence this long means the microphone is off or blocked.
+const DEAD_AIR: std::time::Duration = std::time::Duration::from_millis(3500);
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
+
+impl Listener {
+    /// Starts at once: audio is collected while the model loads, so the first words are not lost.
+    pub fn start(src: Source, notify: impl Fn() + Send + 'static) -> Listener {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{Arc, mpsc::channel};
+        let (tx, rx) = channel();
+        let (stop, cancel, level) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicU32::new(0)));
+        let l = Listener { rx, level: level.clone(), stop: stop.clone(), cancel: cancel.clone() };
+        std::thread::spawn(move || listen(src, tx, stop, cancel, level, notify));
+        l
+    }
+
+    /// The user is done talking: the text so far is finished and sent as `Say::Done`.
+    pub fn finish(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Throw it away: `Say::Done` arrives with no text.
+    pub fn cancel(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.finish();
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+fn listen(src: Source, tx: std::sync::mpsc::Sender<Say>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>, level: std::sync::Arc<std::sync::atomic::AtomicU32>, notify: impl Fn()) {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let say = |s: Say| {
+        let _ = tx.send(s);
+        notify();
+    };
+    let (ctx, crx) = channel::<crate::mic::Chunk>();
+    match src {
+        Source::Mic => {
+            let (tx2, stop2, level2) = (tx.clone(), stop.clone(), level.clone());
+            std::thread::spawn(move || {
+                if let Err(e) = crate::mic::capture(ctx, stop2.clone(), level2) {
+                    let _ = tx2.send(Say::Failed(e));
+                    stop2.store(true, Relaxed);
+                }
+            });
+        }
+        Source::File(path) => {
+            let (stop2, level2) = (stop.clone(), level.clone());
+            std::thread::spawn(move || {
+                let Ok((audio, rate)) = read_wav(&path) else { return };
+                let step = (rate / 10).max(1) as usize;
+                let tail = vec![0.0f32; rate as usize * 3 / 2];
+                for piece in audio.chunks(step).chain(tail.chunks(step)) {
+                    if stop2.load(Relaxed) {
+                        break;
+                    }
+                    level2.store(crate::mic::loudness(piece).to_bits(), Relaxed);
+                    // the recogniser takes any rate, but the microphone path is 16 kHz: hand over the recording as it is
+                    if rate != crate::mic::RATE {
+                        // resample by picking samples: good enough for a test recording
+                        let k = rate as f32 / crate::mic::RATE as f32;
+                        let n = (piece.len() as f32 / k) as usize;
+                        let r: Vec<f32> = (0..n).map(|i| piece[((i as f32 * k) as usize).min(piece.len() - 1)]).collect();
+                        if ctx.send(crate::mic::Chunk { samples: r }).is_err() {
+                            break;
+                        }
+                    } else if ctx.send(crate::mic::Chunk { samples: piece.to_vec() }).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+        }
+    }
+    let engine = match Engine::open(&pack_dir(), &model_dir()) {
+        Ok(e) => e,
+        Err(e) => {
+            crate::actions::log(&format!("voice: {e}"));
+            stop.store(true, Relaxed);
+            say(Say::Failed("I could not start listening. Try removing and downloading the voice files again in Settings.".into()));
+            return;
+        }
+    };
+    let mut s = match engine.stream() {
+        Ok(s) => s,
+        Err(e) => {
+            crate::actions::log(&format!("voice: {e}"));
+            stop.store(true, Relaxed);
+            say(Say::Failed("I could not start listening.".into()));
+            return;
+        }
+    };
+    let (begun, mut changed, mut pieces, mut peak, mut last) = (Instant::now(), Instant::now(), 0u32, 0.0f32, String::new());
+    loop {
+        if stop.load(Relaxed) {
+            break;
+        }
+        match crx.recv_timeout(std::time::Duration::from_millis(30)) {
+            Ok(c) => {
+                peak = peak.max(crate::mic::loudness(&c.samples));
+                if s.add(&c.samples, crate::mic::RATE).is_err() {
+                    break;
+                }
+                pieces += 1;
+                if pieces % 3 == 0 {
+                    if let Ok(t) = s.text() {
+                        if t != last {
+                            last = t.clone();
+                            changed = Instant::now();
+                            say(Say::Partial(t));
+                        }
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break, // the audio ended
+        }
+        if !last.is_empty() && changed.elapsed() > PAUSE_ENDS {
+            break;
+        }
+        if peak == 0.0 && begun.elapsed() > DEAD_AIR {
+            stop.store(true, Relaxed);
+            say(Say::Failed("I can't hear anything. Check that your microphone is on, and that Windows allows PC Pilot to use it (Settings, Privacy and security, Microphone).".into()));
+            return;
+        }
+        if begun.elapsed() > LONGEST {
+            break;
+        }
+    }
+    stop.store(true, Relaxed); // the microphone closes now
+    let text = if cancel.load(Relaxed) { Ok(String::new()) } else { s.finish() };
+    match text {
+        Ok(t) => say(Say::Done(t)),
+        Err(e) => {
+            crate::actions::log(&format!("voice: {e}"));
+            say(Say::Failed("I could not understand that recording.".into()));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -653,6 +653,55 @@ Gate 'G21' 'Voice engine: spoken recordings become the right text and the right 
   if ($bad) { Fail ($bad -join ' | ') } else { Pass ('{0} spoken requests: word error rate {1:P0}, each gave the typed action, shutdown and restart asked first, nothing left behind' -f $cases.Count, $wer) }
 } 'voice'
 
+# The voice pack kept between runs (238 MB comes down once); it is a data folder with the pack in its default place.
+$VoiceCache = Join-Path $env:TEMP 'pcpilot_gate_voicepack'
+function Voice-Env([bool]$Clean) { if ($Clean) { $script:vsave = @($env:PCPILOT_VOICE_PACK, $env:PCPILOT_VOICE_MODEL, $env:PCPILOT_DATA_DIR); $env:PCPILOT_VOICE_PACK = $null; $env:PCPILOT_VOICE_MODEL = $null; $env:PCPILOT_DATA_DIR = $VoiceCache } else { $env:PCPILOT_VOICE_PACK = $script:vsave[0]; $env:PCPILOT_VOICE_MODEL = $script:vsave[1]; $env:PCPILOT_DATA_DIR = $script:vsave[2] } }
+function Speak-To-Wav([string]$Say, [string]$Path) {
+  Add-Type -AssemblyName System.Speech; $t = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  $t.SetOutputToWaveFile($Path, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono))); $t.Speak($Say); $t.SetOutputToNull(); $t.Dispose()
+}
+
+Gate 'G22' 'Voice pack: every file is on GitHub at its pinned size, downloads with each sha256 checked, works as downloaded, and a changed file is refused' {
+  New-Item -ItemType Directory $VoiceCache -Force | Out-Null; Voice-Env $true
+  try {
+    $bad = @(); $ev = @()
+    $info = Invoke-Pilot @('--voice-pack', '--json')
+    if (-not $info.J -or -not $info.J.items) { return (Fail "no manifest: $($info.Out)") }
+    # 1. what was published is what the app expects (the first byte, asking for its total size)
+    $short = @(); [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    foreach ($i in $info.J.items) {
+      try { $q = [Net.HttpWebRequest]::Create($i.url); $q.AddRange(0, 0); $q.UserAgent = 'pcpilot-gate'; $q.Timeout = 60000; $r = $q.GetResponse(); $tot = [int64]((("$($r.Headers['Content-Range'])")) -replace '^.*/', ''); $r.Close() } catch { $tot = -1 }
+      if ($tot -ne [int64]$i.size) { $short += "$($i.name) ($tot, want $($i.size))" }
+    }
+    if ($short) { $bad += "published files differ from the manifest: $($short -join ', ')" } else { $ev += "$($info.J.items.Count) files published at their pinned sizes" }
+    # 2. the app downloads and checks them
+    $d = Invoke-Pilot @('--download-voice', '--json')
+    if ($d.Code -ne 0) { $bad += "--download-voice failed: $($d.Out.Substring([math]::Max(0, $d.Out.Length - 200)))" } else { $ev += 'downloaded and every sha256 matched' }
+    $info = Invoke-Pilot @('--voice-pack', '--json'); if (-not $info.J.installed) { $bad += 'the pack is not complete after the download' }
+    # 3. it works as downloaded: the default folders, the pack's own libraries, no overrides
+    $wav = Join-Path $Scratch 'pack_clip.wav'; Speak-To-Wav 'restart in thirty minutes' $wav
+    $t = Invoke-Pilot @('--transcribe', $wav, '--json')
+    if (-not $t.J.ok -or "$($t.J.text)" -notmatch '(?i)restart' -or "$($t.J.text)" -notmatch '(?i)(thirty|30)') { $bad += "the downloaded pack did not transcribe the clip: $($t.Out)" } else { $ev += "transcribes with the downloaded files ('$($t.J.text)')" }
+    # 4. a changed file (same size) is refused with a message, then put back
+    $f = Join-Path $VoiceCache 'voice\small-streaming-en\streaming_config.json'
+    if (Test-Path $f) {
+      $orig = [IO.File]::ReadAllBytes($f); $mod = $orig.Clone(); $mod[100] = $mod[100] -bxor 0x01; [IO.File]::WriteAllBytes($f, $mod)
+      try { $r = Invoke-Pilot @('--transcribe', $wav, '--json') } finally { [IO.File]::WriteAllBytes($f, $orig) }
+      if ($r.J.ok -ne $false -or "$($r.J.error)" -notmatch 'damaged') { $bad += "a changed voice file was not refused: $($r.Out)" } else { $ev += 'a changed file is refused' }
+    } else { $bad += 'streaming_config.json is missing from the downloaded pack' }
+    if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
+  } finally { Voice-Env $false }
+} 'full'
+
+Gate 'G23' 'GUI voice: Settings offers the voice pack, Speak listens, a spoken request asks first, Discard sends nothing' {
+  if (-not (Test-Path (Join-Path $VoiceCache 'voice\pack\moonshine.dll'))) { return (Fail 'the voice pack is not downloaded: run G22 first') }
+  . (Join-Path $PSScriptRoot 'gui.ps1')
+  $wav = Join-Path $Scratch 'spoken.wav'; Speak-To-Wav 'restart in thirty minutes' $wav
+  Voice-Env $true
+  try { $r = Invoke-VoiceGui -Exe $Exe -Model $Model -Cache $VoiceCache -Wav $wav } finally { Voice-Env $false }
+  if ($r.ok) { Pass $r.evidence } else { Fail $r.evidence }
+} 'gui'
+
 # ---------- run ----------
 $started = Get-Date; $results = @()
 foreach ($g in $Gates) {

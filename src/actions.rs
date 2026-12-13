@@ -210,6 +210,9 @@ pub struct Prefs {
     /// Where the user left the floating button (screen points); none until it has been moved.
     #[serde(default)]
     pub button_pos: Option<[f32; 2]>,
+    /// Added in 0.5.0: talk to PC Pilot. Off until the user switches it on (it needs the voice pack too).
+    #[serde(default)]
+    pub voice: bool,
 }
 
 fn yes() -> bool {
@@ -227,6 +230,7 @@ impl Default for Prefs {
             theme: ThemePref::System,
             button: true,
             button_pos: None,
+            voice: false,
         }
     }
 }

@@ -4,12 +4,14 @@
 mod actions;
 mod download;
 mod llm;
+mod mic;
 mod crashes;
 mod netdiag;
 mod pill;
 mod speech;
 mod text;
 mod voice;
+mod voicepack;
 mod tray;
 mod ui;
 
@@ -61,7 +63,7 @@ fn main() {
     if let Some(d) = args.val("--data-dir") {
         unsafe { std::env::set_var("PCPILOT_DATA_DIR", d) }; // set before any thread starts
     }
-    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--help"].iter().any(|f| args.flag(f));
+    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--download-voice", "--voice-pack", "--help"].iter().any(|f| args.flag(f));
     if cli {
         attach_console();
     }
@@ -86,6 +88,8 @@ pcpilot --run \"<text>\" [--yes] [--json]\n\
         (add --voice to --parse or --run: the text came from a speech recogniser; spoken numbers become digits and every change asks)\n\
 pcpilot --transcribe <file.wav> [--json]   (needs the voice pack; PCPILOT_VOICE_PACK and PCPILOT_VOICE_MODEL name its folders)\n\
 pcpilot --hear <file.wav> [--yes] [--json]   (transcribe, then run it as a spoken request: every change asks)\n\
+pcpilot --download-voice   (fetch the voice pack into its folders, each file checked against a pinned sha256)\n\
+pcpilot --voice-pack --json   (what the voice pack is made of, and whether it is in place)\n\
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
@@ -227,6 +231,24 @@ fn run_cli(args: &Args) -> i32 {
     if args.flag("--parse") && args.val("--parse").is_none() {
         return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --parse \"open Spotify\"", 2);
     }
+    if args.flag("--voice-pack") {
+        let items: Vec<Value> = voicepack::ITEMS.iter().map(|i| json!({"name": i.name, "url": voicepack::url(i), "size": i.size, "sha256": i.sha256})).collect();
+        return emit(json_mode, json!({"ok": true, "installed": voicepack::installed(), "total": voicepack::total(), "items": items}), &format!("{} files, {} MB, {}", items.len(), voicepack::total() / 1_048_576, if voicepack::installed() { "installed" } else { "not installed" }), 0);
+    }
+    if args.flag("--download-voice") {
+        let mut last = 101;
+        let r = voicepack::install(|done, total, verifying| {
+            let pct = done * 100 / total.max(1);
+            if pct != last && pct % 5 == 0 && !verifying {
+                last = pct;
+                println!("{pct}% ({} of {} MB)", done / 1_048_576, total / 1_048_576);
+            }
+        });
+        return match r {
+            Ok(()) => emit(json_mode, json!({"ok": true}), "The voice pack is ready.", 0),
+            Err(f) => fail(json_mode, "download_failed", f.message(), 5),
+        };
+    }
     if let Some(wav) = args.val("--transcribe") {
         return match voice::transcribe_file(&wav) {
             Ok(h) => emit(json_mode, json!({"ok": true, "text": h.text, "partials": h.partials, "audio_s": h.audio_s, "load_ms": h.load_ms as u64, "process_s": h.process_s}), &h.text, 0),
@@ -367,6 +389,8 @@ enum Dl {
 enum Ev {
     Progress(u64, u64, bool),
     Downloaded(Result<(), download::Fail>),
+    VoicePack(u64, u64, bool),
+    VoicePackDone(Result<(), download::Fail>),
     Exec { conv: u64, mid: u64, res: Result<Outcome, ExecErr> },
     Shot(std::sync::Arc<ColorImage>),
     Frame(u32, std::sync::Arc<ColorImage>),
@@ -382,6 +406,8 @@ enum Act {
     Delete(u64),
     NewChat,
     Download,
+    DownloadVoice,
+    RemoveVoice,
     Start,
     Back,
     ToggleSidebar,
@@ -434,6 +460,14 @@ struct App {
     /// The floating button: what it shares with its window, and whether its window exists.
     pill: std::sync::Arc<pill::Shared>,
     pill_on: bool,
+    /// The voice pack download (Settings).
+    vdl: Dl,
+    /// Listening now: the worker, and the words heard so far.
+    listener: Option<voice::Listener>,
+    heard: String,
+    /// The next request came from speech: it always asks before it changes anything.
+    voice_next: bool,
+    voice_req: Option<u64>,
 }
 
 impl App {
@@ -488,6 +522,11 @@ impl App {
             quitting: false,
             pill: Default::default(),
             pill_on: false,
+            vdl: Dl::Idle,
+            listener: None,
+            heard: String::new(),
+            voice_next: false,
+            voice_req: None,
         };
         if app.persist {
             app.tray = tray::start(&ctx, app.prefs.button); // no tray icon for screenshot scenes
@@ -584,12 +623,9 @@ impl App {
         self.state.convs[i].msgs.iter_mut().find(|m| m.id == mid)
     }
 
-    fn submit(&mut self, input: &str) {
-        let t = input.trim();
-        if t.is_empty() || self.thinking.is_some() {
-            return;
-        }
-        let conv = match self.cur.filter(|c| self.conv_index(*c).is_some()) {
+    /// The chat that is open, or a new one.
+    fn current_conv(&mut self) -> u64 {
+        match self.cur.filter(|c| self.conv_index(*c).is_some()) {
             Some(c) => c,
             None => {
                 let id = self.state.id();
@@ -597,7 +633,23 @@ impl App {
                 self.cur = Some(id);
                 id
             }
-        };
+        }
+    }
+
+    /// A line from PC Pilot itself in the open chat (something went wrong, say).
+    fn bot_say(&mut self, text: &str) {
+        let conv = self.current_conv();
+        self.push(conv, Who::Bot, text, None);
+        self.save();
+    }
+
+    fn submit(&mut self, input: &str) {
+        let voice = std::mem::take(&mut self.voice_next);
+        let t = input.trim();
+        if t.is_empty() || self.thinking.is_some() {
+            return;
+        }
+        let conv = self.current_conv();
         if let Some(i) = self.conv_index(conv) {
             if self.state.convs[i].msgs.is_empty() {
                 self.state.convs[i].title = text::title_from_message(t);
@@ -609,10 +661,11 @@ impl App {
         } else if !self.fake && !self.model_ok() {
             self.push(conv, Who::Bot, "I need my model first. Choose Download model below, then ask me again.", None);
         } else if self.fake {
-            self.on_action(conv, llm::fake_parse(t));
+            self.on_action(conv, llm::fake_parse(t), voice);
         } else if let Some(l) = &self.llm {
             let req = self.state.id();
             self.thinking = Some((req, conv));
+            self.voice_req = voice.then_some(req);
             l.ask(llm::Request { id: req, text: t.to_string() });
         } else {
             self.push(conv, Who::Bot, "I am not ready yet. Give me a moment, then ask again.", None);
@@ -620,8 +673,8 @@ impl App {
         self.save();
     }
 
-    fn on_action(&mut self, conv: u64, a: Action) {
-        match plan(a, &self.prefs, &self.state, now()) {
+    fn on_action(&mut self, conv: u64, a: Action, voice: bool) {
+        match plan_with(a, &self.prefs, &self.state, now(), voice) {
             Plan::Reply(t) => {
                 self.push(conv, Who::Bot, &t, None);
             }
@@ -673,14 +726,73 @@ impl App {
         });
     }
 
+    fn start_voice_download(&mut self) {
+        self.vdl = Dl::Running { done: 0, total: voicepack::total(), verifying: false };
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let r = voicepack::install(|d, t, v| {
+                let _ = tx.send(Ev::VoicePack(d, t, v));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(Ev::VoicePackDone(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Talking is on and the speech files are here.
+    fn voice_ready(&self) -> bool {
+        self.prefs.voice && voicepack::installed()
+    }
+
+    fn start_listening(&mut self) {
+        if self.listener.is_some() || self.thinking.is_some() {
+            return;
+        }
+        // PCPILOT_VOICE_WAV: a recording plays instead of the microphone (the test stand-in)
+        let src = std::env::var_os("PCPILOT_VOICE_WAV").map_or(voice::Source::Mic, |p| voice::Source::File(p.into()));
+        let ctx = self.ctx.clone();
+        self.heard.clear();
+        self.listener = Some(voice::Listener::start(src, move || ctx.request_repaint()));
+    }
+
+    fn poll_voice(&mut self) {
+        let said: Vec<voice::Say> = match &self.listener {
+            Some(l) => l.rx.try_iter().collect(),
+            None => return,
+        };
+        for s in said {
+            match s {
+                voice::Say::Partial(t) => self.heard = t,
+                voice::Say::Done(t) => {
+                    self.listener = None;
+                    self.heard.clear();
+                    let t = speech::normalize_spoken(t.trim());
+                    if !t.is_empty() {
+                        self.voice_next = true;
+                        self.submit(&t);
+                        self.focus_input = true;
+                    }
+                    return;
+                }
+                voice::Say::Failed(m) => {
+                    self.listener = None;
+                    self.heard.clear();
+                    self.bot_say(&m);
+                    return;
+                }
+            }
+        }
+    }
+
     fn poll(&mut self) {
+        self.poll_voice();
         let replies: Vec<llm::Reply> = self.llm.as_ref().map(|l| l.rx.try_iter().collect()).unwrap_or_default();
         for r in replies {
             if let Some((req, conv)) = self.thinking.filter(|(req, _)| *req == r.id) {
-                let _ = req;
+                let voice = self.voice_req.take() == Some(req); // a spoken request always asks
                 self.thinking = None;
                 match r.result {
-                    Ok(a) => self.on_action(conv, a),
+                    Ok(a) => self.on_action(conv, a, voice),
                     Err(_) => {
                         self.push(conv, Who::Bot, "Sorry, I didn't understand that. Try saying it a different way.", None);
                         self.save();
@@ -696,6 +808,13 @@ impl App {
                     self.start_llm();
                 }
                 Ev::Downloaded(Err(f)) => self.dl = Dl::Failed(f),
+                Ev::VoicePack(done, total, verifying) => self.vdl = Dl::Running { done, total, verifying },
+                Ev::VoicePackDone(Ok(())) => {
+                    self.vdl = Dl::Idle;
+                    self.prefs.voice = true; // they asked for the files, so talking is on; the microphone itself stays off until they press it
+                    self.save_prefs();
+                }
+                Ev::VoicePackDone(Err(f)) => self.vdl = Dl::Failed(f),
                 Ev::Shot(img) => {
                     let c = self.ctx.clone();
                     self.save_shot(&img, &c);
@@ -780,6 +899,14 @@ impl App {
                 self.sidebar_open = false;
             }
             Act::Download => self.start_download(),
+            Act::DownloadVoice => self.start_voice_download(),
+            Act::RemoveVoice => {
+                self.listener = None;
+                voicepack::remove();
+                self.prefs.voice = false;
+                self.vdl = Dl::Idle;
+                self.save_prefs();
+            }
             Act::Start => {
                 self.prefs.first_run_done = true;
                 self.save_prefs();
@@ -1547,7 +1674,50 @@ impl App {
         }
     }
 
+    /// What the input bar becomes while PC Pilot is listening: a light that follows your voice, the words so far, and Stop and Discard.
+    fn listening_bar(&mut self, ui: &mut Ui) {
+        let p = self.pal;
+        let ctx = ui.ctx().clone();
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+        let rect = ui::snap(&ctx, rect);
+        let level = self.listener.as_ref().map_or(0.0, |l| f32::from_bits(l.level.load(std::sync::atomic::Ordering::Relaxed)));
+        let t = ui.input(|i| i.time) as f32;
+        let pa = ui.painter();
+        pa.add(Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if p.dark { 120 } else { 34 }) }.as_shape(rect, 18.0));
+        pa.add(ui::accent_fill(&p, rect.expand(2.0), 20.0, 1.0));
+        pa.rect_filled(rect, 18.0, p.input);
+        ui::listening_orb(pa, &p, pos2(rect.left() + 34.0, rect.center().y), level, t);
+        let area = Rect::from_min_max(pos2(rect.right() - 262.0, rect.top() + 9.0), pos2(rect.right() - 12.0, rect.bottom() - 9.0));
+        let (mut stop, mut discard) = (false, ui.input(|i| i.key_pressed(Key::Escape)));
+        ui.scope_builder(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)), |ui| {
+            stop = ui::button(ui, &p, "Stop listening", ui::Kind::Primary, None).clicked();
+            discard |= ui::button(ui, &p, "Discard", ui::Kind::Outline, None).clicked();
+        });
+        let words = Rect::from_min_max(pos2(rect.left() + 68.0, rect.top()), pos2(area.left() - 10.0, rect.bottom()));
+        let shown = if self.heard.is_empty() {
+            RichText::new("Listening...").size(16.0).color(p.muted)
+        } else {
+            let tail: String = self.heard.chars().rev().take(46).collect::<Vec<_>>().into_iter().rev().collect(); // the newest words
+            RichText::new(if tail.chars().count() < self.heard.chars().count() { format!("...{}", tail.trim_start()) } else { tail }).size(16.0).color(p.text)
+        };
+        ui.scope_builder(UiBuilder::new().max_rect(words).layout(Layout::left_to_right(Align::Center)), |ui| {
+            ui::label(ui, shown);
+        });
+        if discard {
+            self.listener = None; // dropping it throws the speech away
+            self.heard.clear();
+        } else if stop {
+            if let Some(l) = &self.listener {
+                l.finish();
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+
     fn input_bar(&mut self, ui: &mut Ui) {
+        if self.listener.is_some() {
+            return self.listening_bar(ui);
+        }
         let p = self.pal;
         let ctx = ui.ctx().clone();
         let id = Id::new("pcpilot_input");
@@ -1562,7 +1732,8 @@ impl App {
         }
         pa.rect_filled(rect, 18.0, p.input);
         pa.rect_stroke(rect, 18.0, Stroke::new(ui::px(&ctx), p.card_border.gamma_multiply(1.0 - ring)), StrokeKind::Inside);
-        let te = Rect::from_min_max(rect.min + vec2(20.0, 6.0), rect.max - vec2(70.0, 6.0));
+        let mic = self.voice_ready();
+        let te = Rect::from_min_max(rect.min + vec2(20.0, 6.0), rect.max - vec2(if mic { 120.0 } else { 70.0 }, 6.0));
         let mut input = std::mem::take(&mut self.input);
         let edit = TextEdit::singleline(&mut input)
             .id(id)
@@ -1594,6 +1765,22 @@ impl App {
         let tune = |c: Color32| c.lerp_to_gamma(Color32::WHITE, 0.12 * h).lerp_to_gamma(Color32::BLACK, 0.16 * pr);
         pa.add(ui::gradient(r, 20.0, tune(p.accent), tune(p.accent2), false, a));
         ui::icon(pa, ui::Icon::Send, r.center(), 20.0, p.on_accent.gamma_multiply(a.max(0.6)));
+        if mic {
+            // the microphone button, left of Send
+            let mb = Rect::from_center_size(pos2(rect.right() - 80.0, rect.center().y), vec2(40.0, 40.0));
+            let can_talk = self.thinking.is_none() && (self.fake || self.model_ok());
+            let mresp = ui.interact(mb, id.with("mic"), Sense::click());
+            let mresp = if can_talk { mresp.on_hover_cursor(CursorIcon::PointingHand) } else { mresp };
+            mresp.widget_info(|| WidgetInfo::labeled(Role::Button, can_talk, "Speak"));
+            let mh = ease(ctx.animate_value_with_time(id.with("mich"), (mresp.hovered() && can_talk) as u8 as f32, 0.15));
+            let pa = ui.painter();
+            pa.circle_filled(mb.center(), 20.0, p.active.gamma_multiply(0.4 + 0.6 * mh));
+            pa.circle_stroke(mb.center(), 19.5, Stroke::new(ui::px(&ctx), p.card_border.lerp_to_gamma(p.focus, mh)));
+            ui::icon(pa, ui::Icon::Mic, mb.center(), 20.0, p.text2.lerp_to_gamma(p.accent2, mh).gamma_multiply(if can_talk { 1.0 } else { 0.4 }));
+            if mresp.clicked() && can_talk {
+                self.start_listening();
+            }
+        }
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if can && (enter || bresp.clicked()) {
             self.submit(&input);
@@ -1602,6 +1789,60 @@ impl App {
             self.input = input;
         }
     }
+    /// Settings, Voice: the one-time download of the speech files, then the switch.
+    fn voice_card(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let p = self.pal;
+        if voicepack::installed() {
+            let mut on = self.prefs.voice;
+            if ui::voice_row(ui, &p, &mut on) {
+                self.prefs.voice = on;
+                self.save_prefs();
+            }
+            if ui::button(ui, &p, "Remove voice files", ui::Kind::Outline, None).clicked() {
+                acts.push(Act::RemoveVoice);
+            }
+            return;
+        }
+        ui::card(ui, &p, p.card_border, p.card, true, |ui| {
+            ui.set_width(ui.available_width());
+            let wide = ui.available_width() > 460.0;
+            let button = |ui: &mut Ui, label: &str, acts: &mut Vec<Act>| {
+                if ui::button(ui, &p, label, ui::Kind::Primary, None).clicked() {
+                    acts.push(Act::DownloadVoice);
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(if wide { ui.available_width() - 200.0 } else { ui.available_width() });
+                    ui::label(ui, RichText::new("Talk to PC Pilot").font(ui::semibold(16.0)).color(p.text));
+                    ui::label(ui, RichText::new("Say what you want instead of typing it. This needs a one-time download of about 240 MB (the speech files, from GitHub). What you say is turned into text on this PC and never sent anywhere.").size(13.0).color(p.text2));
+                });
+                if wide {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| match &self.vdl {
+                        Dl::Idle => button(ui, "Download voice pack", acts),
+                        Dl::Failed(_) => button(ui, "Retry", acts),
+                        Dl::Running { .. } => {}
+                    });
+                }
+            });
+            match &self.vdl {
+                Dl::Idle if !wide => button(ui, "Download voice pack", acts),
+                Dl::Idle => {}
+                Dl::Running { done, total, verifying } => {
+                    ui::progress(ui, &p, *done as f32 / (*total).max(1) as f32, true);
+                    let line = if *verifying { "Checking the download...".to_string() } else { format!("{} of {} MB", done / 1_048_576, total / 1_048_576) };
+                    ui::label(ui, ui::caption(&line, &p));
+                }
+                Dl::Failed(f) => {
+                    ui::label(ui, RichText::new(f.voice_message()).size(14.0).color(p.danger));
+                    if !wide {
+                        button(ui, "Retry", acts);
+                    }
+                }
+            }
+        });
+    }
+
     /// The download card: on the first-run screen, in Settings, and above the input when the model is missing.
     fn model_card(&self, ui: &mut Ui, acts: &mut Vec<Act>, compact: bool) {
         let p = self.pal;
@@ -1749,6 +1990,9 @@ impl App {
                             t.set_button(on);
                         }
                     }
+                    ui.add_space(10.0);
+                    ui::label(ui, ui::section("Voice", &p));
+                    self.voice_card(ui, acts);
                     ui.add_space(10.0);
                     ui::label(ui, ui::section("Model", &p));
                     self.model_card(ui, acts, false);

@@ -2,7 +2,7 @@
 
 Read this before touching anything voice related.
 
-**STATUS (2026-12-13): the owner chose Moonshine v2 streaming. The engine is in the app (`src/voice.rs`, step 2 below): `--transcribe <wav>` and `--hear <wav>` work against a voice pack and model folder named by `PCPILOT_VOICE_PACK` and `PCPILOT_VOICE_MODEL`, gate G21 checks them. The text side is built (`--voice`). There is no pack download, microphone, Settings switch or orb yet, so a normal install has no voice and Settings shows nothing about it.**
+**STATUS (2026-12-13, night): steps 2 to 5 are built. The engine (`voice.rs`), the pack download from GitHub with pinned sha256 (`voicepack.rs`, release `voice-pack-1`), the microphone (`mic.rs`, WASAPI), a Voice section in Settings (download, a Talk to PC Pilot switch, Remove voice files), a Speak button in the chat and a listening bar with live text are in the app. A spoken request always asks, even for Do it without asking. Gates G21 to G23 cover it. Not built: the hold-to-talk hotkey, the floating orb, the human test on real microphones (step 6), and nothing of this is in a release yet.**
 
 Tags: [repo] checked in this repo; [measured] measured on the dev PC; [review] from the independent risk review, partly unchecked; [open] not tested.
 
@@ -43,9 +43,9 @@ A floating orb with a live transcript. Local only. Low memory. Transcription qua
 
 1. Done: number tidy-up, forced confirmation, `--voice`, G17.
 2. Rust spike. [measured, scratch crate outside the repo, 2026-12-13] `libloading` loads `moonshine.dll` and `onnxruntime.dll` (Small model) from a pack folder and a model folder both named with accents. The text equals the Python text; a clip gives 2 to 5 partial results, then a final one; finishing takes 0 to 4 ms; the pack's own `onnxruntime.dll` is the module in use (the PC has an old one in System32); 200 streams on one transcriber hold at about 468 MB with no growth. One cost: `moonshine_load_transcriber_from_memory_files` keeps the model buffers resident (about 215 MB more than `moonshine_load_transcriber_from_files`, which showed +177 MB in Python), so use the file loader for ordinary paths and the memory loader only for non-ASCII ones. Done in the app (`src/voice.rs`, `--transcribe`, `--hear`, gate G21). Still to do: a clean-PC run (VC++ runtime).
-3. Voice pack download with pinned hashes (a tampered file is refused), then a gate for it.
-4. Microphone capture and a level meter; an off-by-default Settings switch; a visible listening state.
-5. In-window orb and live transcript; the confirm card as today.
+3. Done: voice pack download with pinned hashes. The pack is 15 files, 238 MB, published as the pre-release `voice-pack-1` (the two libraries, the four Visual C++ runtime files they need, the English Small Streaming model, and a NOTICE with the MIT licences). `download::fetch` is the one downloader (the model uses it too); a file is only put in place after its size and sha256 match, a half-finished file resumes, and `voicepack::verify` re-checks every hash once per run before the engine loads (a folder chosen by `PCPILOT_VOICE_PACK` or `PCPILOT_VOICE_MODEL` is taken as it is). Gate G22.
+4. Done: `mic.rs` (WASAPI shared mode, the default recording device, Windows converts to mono 16 kHz float, a level for the meter, an access-denied message that points at the Windows privacy setting), the Settings switch (off until the pack is downloaded, then on; the microphone itself is only on while listening), Remove voice files.
+5. Done: the Speak button left of Send, the listening bar (a light that follows the voice, the newest words, Stop listening and Discard, Esc discards), a pause of 1.8 s ends the speech by itself, 60 s at most, and digital silence for 3.5 s says the microphone is off or blocked. Audio is collected while the model loads, so the first words are not lost. `PCPILOT_VOICE_WAV` plays a recording instead of the microphone (the test stand-in). Gate G23.
 6. Synthetic-audio gates (word error rate, audio to action, no audio written, mic idle when not listening). Then a human test: 40 spoken requests on a laptop mic, a headset and Bluetooth, quiet and noisy, by the owner and two others, weighted to cancel, am/pm and app names.
 7. Hold-to-talk hotkey (`RegisterHotKey` has no key-up; poll the key state), rebindable.
 8. The floating orb window.

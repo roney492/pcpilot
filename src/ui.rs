@@ -459,6 +459,7 @@ pub enum Icon {
     Info,
     Menu,
     Back,
+    Mic,
 }
 
 /// Draws an icon on a 24-unit grid scaled to `size`, with the painter (no emoji, no image files).
@@ -540,6 +541,12 @@ pub fn icon(painter: &Painter, kind: Icon, center: Pos2, size: f32, color: Color
         Icon::Back => {
             line(&[(15.0, 5.5), (8.5, 12.0), (15.0, 18.5)]);
         }
+        Icon::Mic => {
+            painter.rect_stroke(Rect::from_min_max(pt(9.0, 3.0), pt(15.0, 14.5)), CornerRadius::same((3.0 * s).round().clamp(1.0, 255.0) as u8), stroke, StrokeKind::Middle);
+            arc(12.0, 11.0, 6.5, 0.0, 180.0);
+            line(&[(12.0, 17.5), (12.0, 21.0)]);
+            line(&[(8.5, 21.0), (15.5, 21.0)]);
+        }
     }
 }
 
@@ -562,6 +569,7 @@ fn icon_name(i: Icon) -> &'static str {
         Icon::Send => "Send",
         Icon::Gear => "Settings",
         Icon::Trash => "Delete",
+        Icon::Mic => "Speak",
         _ => "Button",
     }
 }
@@ -1046,6 +1054,39 @@ pub fn floating_row(ui: &mut Ui, p: &Pal, on: &mut bool) -> bool {
         });
     });
     changed
+}
+
+/// The "Talk to PC Pilot" row in Settings. True when the switch was changed.
+pub fn voice_row(ui: &mut Ui, p: &Pal, on: &mut bool) -> bool {
+    let mut changed = false;
+    card_m(ui, p, if *on { p.border } else { p.border.gamma_multiply(0.6) }, p.card, p.dark, 12, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 17.0, p.accent.gamma_multiply(0.18));
+            icon(ui.painter(), Icon::Mic, r.center(), 20.0, if *on { p.accent2 } else { p.muted });
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 70.0).max(120.0));
+                ui.spacing_mut().item_spacing.y = 2.0;
+                label(ui, RichText::new("Talk to PC Pilot").font(semibold(15.0)).color(p.text));
+                label(ui, RichText::new("Adds a microphone button to the chat. The microphone is on only while you are talking to it. Nothing is recorded, and what it hears is written in the chat like anything you type.").size(12.5).color(p.text2));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                changed = toggle(ui, p, on, "Talk to PC Pilot").changed();
+            });
+        });
+    });
+    changed
+}
+
+/// The listening light: a disc with the microphone on it and a ring that swells with how loud it is.
+pub fn listening_orb(pa: &Painter, p: &Pal, c: Pos2, level: f32, t: f32) {
+    let k = (level * 6.0).clamp(0.0, 1.0);
+    let breathe = 0.5 + 0.5 * (t * 3.0).sin();
+    pa.circle_filled(c, 19.0 + 9.0 * k, p.accent.gamma_multiply(0.10 + 0.18 * k));
+    pa.circle_stroke(c, 19.0 + 4.0 * breathe + 6.0 * k, Stroke::new(1.5, p.accent2.gamma_multiply(0.35 + 0.4 * k)));
+    pa.add(gradient(Rect::from_center_size(c, vec2(34.0, 34.0)), 17.0, p.accent, p.accent2, false, 1.0));
+    icon(pa, Icon::Mic, c, 20.0, p.on_accent);
 }
 
 /// Pulsing amber dot for the pending strip.

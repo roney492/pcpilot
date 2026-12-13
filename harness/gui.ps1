@@ -202,3 +202,65 @@ function Invoke-GuiSession([string]$Exe, [string]$Model) {
   $res.text = if ($tp.Count) { @{ ok = $false; evidence = ($tp -join ' ; ') } } else { @{ ok = $true; evidence = 'all controls named; all visible labels start with a capital' } }
   return $res
 }
+
+# Voice in the real window: the Voice card in Settings, the microphone button, a recording standing in for the microphone,
+# and a spoken request that still asks first. $Cache is a data folder that already holds the voice pack.
+function Invoke-VoiceGui([string]$Exe, [string]$Model, [string]$Cache, [string]$Wav) {
+  [GN]::SetProcessDPIAware() | Out-Null
+  $steps = New-Object System.Collections.Generic.List[string]; $problems = New-Object System.Collections.Generic.List[string]
+  $tools = @{}; foreach ($t in 'power', 'launch_app', 'close_app', 'open_url', 'volume', 'schedule', 'system_info') { $tools[$t] = @{ enabled = $true; confirm = 'ask' } }
+  $tools['power'].confirm = 'allow'   # a typed power request would not ask here; a spoken one still must
+  $prefs = { param($dir, $voice) [IO.File]::WriteAllText((Join-Path $dir 'prefs.json'), (@{ schema = 1; first_run_done = $true; model_path = $null; tools = $tools; theme = 'dark'; voice = $voice; button = $false } | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false)) }
+  $env:PCPILOT_DRY_RUN = '1'; $env:PCPILOT_MODEL = $Model; $env:PCPILOT_VOICE_PACK = $null; $env:PCPILOT_VOICE_MODEL = $null
+  $proc = $null
+  try {
+    # A: no voice files yet: no microphone button, a Download voice pack button in Settings that starts the download
+    $none = Join-Path $env:TEMP ('pcpilot_gate_novoice_' + [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory $none | Out-Null
+    & $prefs $none $false; $env:PCPILOT_DATA_DIR = $none; $env:PCPILOT_VOICE_WAV = $null
+    $proc = Start-Process $Exe -PassThru; $win = Gui-Window $proc.Id 40
+    if (-not $win) { $problems.Add('no window (no voice files)') }
+    else {
+      Start-Sleep -Seconds 3
+      if (Gui-Find $win 'Speak') { $problems.Add('a Speak button is shown without the voice files') }
+      $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 }
+      $dl = Gui-Find $win 'Download voice pack'
+      if (-not $dl) { $problems.Add("no 'Download voice pack' button in Settings") }
+      else {
+        Gui-Invoke $dl
+        if (Gui-WaitText $win '\d+ of \d+ MB' 25) { $steps.Add('Settings offers the voice pack and the download starts') } else { $problems.Add('the voice pack download did not start') }
+      }
+    }
+    Get-Process -Id $proc.Id -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2; Remove-Item $none -Recurse -Force -ErrorAction SilentlyContinue
+
+    # B: the pack is there and talking is on: speak a request
+    & $prefs $Cache $true; Remove-Item (Join-Path $Cache 'state.json') -Force -ErrorAction SilentlyContinue
+    $env:PCPILOT_DATA_DIR = $Cache; $env:PCPILOT_VOICE_WAV = $Wav
+    $proc = Start-Process $Exe -PassThru; $win = Gui-Window $proc.Id 40
+    if (-not $win) { $problems.Add('no window (with voice files)') }
+    else {
+      Start-Sleep -Seconds 4
+      $mic = Gui-Find $win 'Speak'
+      if (-not $mic) { $problems.Add('no Speak button although the voice files are there and talking is on') }
+      else {
+        Gui-Invoke $mic
+        if (Gui-WaitUntil { [bool](Gui-Find $win 'Stop listening') } 6) { $steps.Add('Speak starts listening') } else { $problems.Add('Speak did not start listening') }
+        $ask = Gui-WaitText $win '^Restart this PC\?' 40
+        if ($ask) {
+          $steps.Add('the spoken request asks first, although Power is set to Do it without asking')
+          if (@(Gui-Texts $win) -match '^Restart in 30 minutes$') { $steps.Add("the chat shows what was heard ('Restart in 30 minutes')") } else { $problems.Add("the heard words are not in the chat: $((Gui-Texts $win) -join ' | ')") }
+        } else { $problems.Add("a spoken 'restart in thirty minutes' gave no confirm card: $((Gui-Texts $win | Select-Object -Last 6) -join ' | ')") }
+        if (Gui-Find $win 'Stop listening') { $problems.Add('still listening after the request was sent') }
+        # Discard throws the speech away
+        $before = @(@(Gui-Texts $win) -match '^Restart in 30 minutes$').Count
+        $mic = Gui-Find $win 'Speak'; if ($mic) { Gui-Invoke $mic; $d = $null; for ($i = 0; $i -lt 20 -and -not $d; $i++) { Start-Sleep -Milliseconds 300; $d = Gui-Find $win 'Discard' } }
+        if ($d) { Gui-Invoke $d; Start-Sleep -Seconds 5; $after = @(@(Gui-Texts $win) -match '^Restart in 30 minutes$').Count; if ($after -eq $before -and -not (Gui-Find $win 'Stop listening')) { $steps.Add('Discard sends nothing') } else { $problems.Add('Discard still sent what was said') } } else { $problems.Add('no Discard button while listening') }
+        # Settings: the switch and the way to remove the files
+        $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 }
+        if ((Gui-All $win | Where-Object { $_.Current.Name -eq 'Talk to PC Pilot' }) -and (Gui-Find $win 'Remove voice files')) { $steps.Add('Settings has the Talk to PC Pilot switch and Remove voice files') } else { $problems.Add('Settings lacks the Talk to PC Pilot switch or Remove voice files') }
+      }
+    }
+  } catch { $problems.Add("exception: $($_.Exception.Message)") }
+  finally { if ($proc) { Get-Process -Id $proc.Id -ErrorAction SilentlyContinue | Stop-Process -Force }; $env:PCPILOT_VOICE_WAV = $null }
+  if ($problems.Count) { return @{ ok = $false; evidence = ($problems -join ' | ') + ' (did: ' + ($steps -join ', ') + ')' } }
+  return @{ ok = $true; evidence = ($steps -join '; ') }
+}
