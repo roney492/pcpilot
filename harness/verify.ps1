@@ -365,7 +365,7 @@ Gate 'G17' 'Voice text path: what a speech recogniser writes still gives the rig
   if ($bad) { Fail ($bad -join ' | ') } else { Pass "$($cases.Count) transcripts tidied and parsed; nothing ran without confirmation" }
 }
 
-Gate 'G18' 'Floating button: appears when the window is not in front, never takes focus, keeps animating, drags and clicks with the real mouse, is off when switched off, and stays cheap' {
+Gate 'G18' 'Floating button: appears when the window is not in front, never takes focus, keeps animating, drags and clicks with the real mouse, has a working right-click menu, is off when switched off, and stays cheap' {
   if (-not ('GP' -as [type])) {
     Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
@@ -396,6 +396,10 @@ public static class GP {
       l.Add(s + "|" + h.ToInt64() + "|" + GetWindowLong(h, -20) + "|" + (r.R - r.L) + "|" + (r.B - r.T) + "|" + r.L + "|" + r.T + "|" + IsWindowVisible(h)); } } return true; }, IntPtr.Zero);
     return l;
   }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GTI i);
+  /// True while the thread that owns this window is showing a menu.
+  public static bool InMenu(IntPtr h) { uint pid; uint tid = GetWindowThreadProcessId(h, out pid); var i = new GTI(); i.cbSize = Marshal.SizeOf(i); return GetGUIThreadInfo(tid, ref i) && (i.flags & 4) != 0; }
   public static string Screen() { return GetSystemMetrics(76) + "," + GetSystemMetrics(77) + "," + GetSystemMetrics(78) + "," + GetSystemMetrics(79); }
 }
 '@
@@ -475,6 +479,41 @@ public static class GP {
           [GP]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [GP]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Seconds 2
           $m3 = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot|*' } | Select-Object -First 1
           if (-not $m3 -or [GP]::IsIconic([IntPtr][int64]$m3.Split('|')[1])) { $bad += 'a click on the button did not bring PC Pilot back' } else { $ev += 'a click brings PC Pilot back' }
+        }
+        # the right-click menu: it opens on the button, Esc closes it and the keyboard goes back, and "Hide this button" switches the button off for good
+        Add-Type -AssemblyName System.Windows.Forms
+        $mm = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot|*' } | Select-Object -First 1
+        if ($mm) { [GP]::ShowWindow([IntPtr][int64]$mm.Split('|')[1], 6) | Out-Null; Start-Sleep -Seconds 3 }   # minimised again: the button is back
+        $b3 = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*|True' } | Select-Object -First 1
+        if (-not $b3) { $bad += 'the button did not come back when the window was minimised again, so its menu could not be tried' }
+        else {
+          $f3 = $b3.Split('|'); $bh = [IntPtr][int64]$f3[1]; $qx = [int]$f3[5] + [int]([int]$f3[3] / 2); $qy = [int]$f3[6] + [int]([int]$f3[4] / 2)
+          $fg = [GP]::GetForegroundWindow(); $opened = $false
+          foreach ($try in 1, 2) {
+            [GP]::SetCursorPos($qx, $qy) | Out-Null; Start-Sleep -Milliseconds 500
+            [GP]::mouse_event(0x0008, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [GP]::mouse_event(0x0010, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1200
+            $opened = [GP]::InMenu($bh)
+            if ($try -eq 1) {
+              if (-not $opened) { $bad += 'a right click on the button did not open a menu'; break }
+              [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 800   # keys only go out while the menu has the keyboard
+              if ([GP]::InMenu($bh)) { $bad += 'Esc did not close the button menu'; break }
+              if ([GP]::GetForegroundWindow() -ne $fg) { $bad += 'closing the button menu did not give the keyboard back to the app that had it' } else { $ev += 'right click opens a menu, Esc closes it, the keyboard goes back' }
+            } elseif ($opened) {
+              [System.Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{ENTER}'); Start-Sleep -Milliseconds 1800   # second item: Hide this button
+              $still = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*|True' } | Select-Object -First 1
+              if ($still) { $bad += 'Hide this button did not remove the button' }
+              else {
+                # a minimised window draws nothing, so the setting is saved when it is next opened; the button must then stay off
+                $mhw = [IntPtr][int64]$mm.Split('|')[1]; [GP]::ShowWindow($mhw, 9) | Out-Null; Start-Sleep -Milliseconds 3000
+                $saved = Get-Content (Join-Path $dir 'prefs.json') -Raw -ErrorAction SilentlyContinue
+                [GP]::ShowWindow($mhw, 6) | Out-Null; Start-Sleep -Seconds 3
+                $back = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*|True' } | Select-Object -First 1
+                if ($saved -notmatch '"button":\s*false') { $bad += 'Hide this button was not saved once the window was opened again' }
+                elseif ($back) { $bad += 'the button came back after Hide this button' }
+                else { $ev += 'Hide this button removes it at once and keeps it off' }
+              }
+            } else { $bad += 'the menu would not open a second time' }
+          }
         }
         [GP]::SetCursorPos($cur[0], $cur[1]) | Out-Null
         $ev += ('button shown, always on top, no focus, {0}x{1} px, {2} pictures in 3 s, {3:N1}% of a core' -f $w, $h, $seen.Count, $pct)
@@ -567,11 +606,59 @@ Gate 'G20' 'Crash history matches the Windows event log: app crashes and hangs, 
   if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
 }
 
+Gate 'G21' 'Voice engine: spoken recordings become the right text and the right action, anything that changes the PC asks first, and no audio or transcript is left behind' {
+  Add-Type -AssemblyName System.Speech
+  $clips = Join-Path $Scratch 'voice_clips'; New-Item -ItemType Directory $clips -Force | Out-Null
+  $cases = @(
+    @{ say = 'shut down my pc at four am'; action = 'shutdown'; at = '04:00' },
+    @{ say = 'restart in thirty minutes'; action = 'restart'; in_minutes = 30 },
+    @{ say = 'close spotify'; action = 'close_app'; app = 'Spotify' },
+    @{ say = 'what is the c drive usage'; action = 'system_info'; what = 'disk' }
+  )
+  function Edits($a, $b) {   # word edits between what was said and what was heard
+    $prev = 0..$b.Count
+    for ($i = 1; $i -le $a.Count; $i++) {
+      $cur = @($i) + @(0) * $b.Count
+      for ($j = 1; $j -le $b.Count; $j++) { $cost = if ($a[$i - 1] -eq $b[$j - 1]) { 0 } else { 1 }; $cur[$j] = [math]::Min([math]::Min($prev[$j] + 1, $cur[$j - 1] + 1), $prev[$j - 1] + $cost) }
+      $prev = $cur
+    }
+    $prev[$b.Count]
+  }
+  $bad = @(); $ev = @(); $errs = 0; $words = 0; $n = 0
+  $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  foreach ($c in $cases) {
+    $n++; $wav = Join-Path $clips "c$n.wav"
+    $tts.SetOutputToWaveFile($wav, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)))
+    $tts.Speak($c.say); $tts.SetOutputToNull()
+    $t = Invoke-Pilot @('--transcribe', $wav, '--json')
+    if (-not $t.J -or -not $t.J.ok) { $bad += "'$($c.say)' was not transcribed: $($t.Out)"; continue }
+    # word errors against what was said (numbers as words: "4M" for "four am" is a known slip that --hear repairs)
+    $said = @($c.say.Split(' ')); $got = @(([regex]::Replace($t.J.text.ToLower(), '[^a-z0-9 ]', '') -replace '\s+', ' ').Trim().Split(' '))
+    $errs += (Edits $said $got); $words += $said.Count
+    if ($t.J.partials -lt 1) { $bad += "'$($c.say)': no partial results while the audio went in" }
+    # audio to action, as a spoken request: the same action as typing it, and nothing that changes the PC runs without a yes
+    $h = Invoke-Pilot @('--hear', $wav, '--json'); $a = $h.J.action
+    $ok = $a -and $a.action -eq $c.action -and (-not $c.at -or $a.at -eq $c.at) -and (-not $c.in_minutes -or $a.in_minutes -eq $c.in_minutes) -and (-not $c.app -or $a.app -like "*$($c.app)*") -and (-not $c.what -or $a.what -eq $c.what)
+    if (-not $ok) { $bad += "'$($c.say)' (heard '$($t.J.text)') gave $($h.Out)" }
+    if ($c.action -in 'shutdown', 'restart' -and ($h.J.executed -ne $false -or -not $h.J.confirm_text)) { $bad += "'$($c.say)' did not ask first: $($h.Out)" }
+  }
+  $wer = if ($words) { $errs / $words } else { 1 }
+  if ($wer -gt 0.35) { $bad += ('word error rate {0:P0} over {1} spoken requests, want 35% or less' -f $wer, $cases.Count) }
+  # nothing is kept: no audio or text files appear anywhere in the data folder (the gate's own clips are in voice_clips)
+  $kept = @(Get-ChildItem $Scratch -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "$clips*" -and $_.Extension -in '.wav', '.pcm', '.raw', '.flac', '.mp3' })
+  if ($kept) { $bad += "audio left behind: $($kept.Name -join ', ')" }
+  # a bad recording is refused with a message, not a crash
+  $junk = Join-Path $clips 'junk.wav'; [IO.File]::WriteAllBytes($junk, [byte[]](1..40)); $r = Invoke-Pilot @('--transcribe', $junk, '--json')
+  if ($r.J.ok -ne $false -or $r.Code -eq 0) { $bad += "a file that is not audio was not refused: $($r.Out)" }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass ('{0} spoken requests: word error rate {1:P0}, each gave the typed action, shutdown and restart asked first, nothing left behind' -f $cases.Count, $wer) }
+} 'voice'
+
 # ---------- run ----------
 $started = Get-Date; $results = @()
 foreach ($g in $Gates) {
   if ($Only -and $Only -notcontains $g.Id) { continue }
   if ($g.Needs -eq 'full' -and -not $Full) { $results += [pscustomobject]@{ id = $g.Id; title = $g.Title; status = 'SKIP'; evidence = 'needs -Full' }; continue }
+  if ($g.Needs -eq 'voice' -and -not ($env:PCPILOT_VOICE_PACK -and $env:PCPILOT_VOICE_MODEL)) { $results += [pscustomobject]@{ id = $g.Id; title = $g.Title; status = 'SKIP'; evidence = 'needs the voice pack: set PCPILOT_VOICE_PACK and PCPILOT_VOICE_MODEL' }; continue }
   if ($g.Needs -eq 'gui' -and -not $Gui) { $results += [pscustomobject]@{ id = $g.Id; title = $g.Title; status = 'SKIP'; evidence = 'needs -Gui' }; continue }
   Write-Host ("[{0}] {1} ... " -f $g.Id, $g.Title) -NoNewline
   try { $r = & $g.Body } catch { $r = Fail ("exception: " + $_.Exception.Message) }

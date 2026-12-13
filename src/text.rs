@@ -200,10 +200,89 @@ pub fn pct(part: u64, whole: u64) -> u64 {
     if whole == 0 { 0 } else { ((part as f64 / whole as f64) * 100.0).round() as u64 }
 }
 
+/// What the user may mean when a command word is garbled: "Retsrat my pc" is "Restart my pc". The small model reads misspelt
+/// ordinary words well but not a mangled command word, and a request it cannot read is worse than one read a little too
+/// freely (every power request still asks first). Only the first four words are looked at. A word is changed when it is the
+/// same letters in another order (at most two swaps), or one letter off and six or more letters long. Real words that sit
+/// near a command word are left alone.
+pub fn fix_typos(text: &str) -> String {
+    text.split(' ').enumerate().map(|(i, tok)| if i < 4 { fix_word(tok) } else { tok.to_string() }).collect::<Vec<_>>().join(" ")
+}
+
+fn fix_word(tok: &str) -> String {
+    const WORDS: [&str; 8] = ["restart", "reboot", "shutdown", "sleep", "cancel", "volume", "close", "open"];
+    const KEEP: [&str; 24] = [
+        "restarts", "restarted", "restore", "restored", "restate", "reboots", "rebooted", "shutdowns", "sleeps", "sleepy", "sleeve", "sleeves", "slept", "cancer", "cancels", "cancelled",
+        "canceled", "volumes", "closed", "closes", "closer", "closet", "opens", "opened",
+    ];
+    let start = tok.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(tok.len());
+    let end = tok.rfind(|c: char| c.is_ascii_alphabetic()).map_or(start, |i| i + 1);
+    let core = &tok[start..end];
+    let low = core.to_ascii_lowercase();
+    if core.len() < 4 || !core.bytes().all(|b| b.is_ascii_alphabetic()) || WORDS.contains(&low.as_str()) || KEEP.contains(&low.as_str()) {
+        return tok.to_string();
+    }
+    let sorted = |s: &str| {
+        let mut v = s.as_bytes().to_vec();
+        v.sort_unstable();
+        v
+    };
+    let Some(word) = WORDS.iter().find(|w| {
+        let d = edit_distance(low.as_bytes(), w.as_bytes());
+        (d <= 2 && sorted(&low) == sorted(w)) || (d == 1 && low.len() >= 6)
+    }) else {
+        return tok.to_string();
+    };
+    let fixed = if core.starts_with(|c: char| c.is_uppercase()) { capitalise_first(word) } else { word.to_string() };
+    format!("{}{}{}", &tok[..start], fixed, &tok[end..])
+}
+
+/// Letters to insert, delete or change, with two neighbours swapped counting as one.
+fn edit_distance(a: &[u8], b: &[u8]) -> usize {
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn garbled_command_words_are_fixed_and_real_words_are_not() {
+        for (typed, want) in [
+            ("Retsrat my in next 30 min", "Restart my in next 30 min"),
+            ("rebbot my pc in 30 minutes", "reboot my pc in 30 minutes"),
+            ("Shutdwon my PC in 30 imn", "Shutdown my PC in 30 imn"),
+            ("please slepe in an hour", "please sleep in an hour"),
+            ("restrat, please", "restart, please"),
+            ("canecl that", "cancel that"),
+            ("opne notepad", "open notepad"),
+        ] {
+            assert_eq!(fix_typos(typed), want, "{typed}");
+        }
+        // already right, other inflections, and ordinary words near a command word: untouched
+        for same in ["restart in 30 minutes", "why did my pc restarted by itself", "restore my volume", "restate that", "I am sleepy", "what is cancer", "the shop closed", "open youtube.com", "set volume to 40", "what's using so much memory", "chrome keeps crashing"] {
+            assert_eq!(fix_typos(same), same, "{same}");
+        }
+        // only the first four words are looked at: a word later in the sentence stays as typed
+        assert_eq!(fix_typos("my laptop is slow so please retsrat"), "my laptop is slow so please retsrat");
+    }
+
 
     fn dt(d: u32, h: u32, m: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, 0).unwrap()

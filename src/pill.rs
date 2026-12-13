@@ -18,7 +18,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 pub const TITLE: &str = "PC Pilot button"; // not "PC Pilot": the tray and the title bar look the main window up by that exact title
 /// The window is this many points across (a point is a pixel at 100% scaling). The disc is `DISC` across; the rest is room for its glow.
@@ -116,6 +116,47 @@ fn over_disc(h: HWND, at: POINT) -> bool {
     (dx * dx + dy * dy).sqrt() <= (DISC / 2.0 + 3.0) * scale(h)
 }
 
+/// "Hide this button" was chosen. The button closes itself at once; the app turns the setting off (and saves it) the next time it
+/// draws, which a minimised window does not do until it is opened again.
+static HIDE: AtomicBool = AtomicBool::new(false);
+
+/// True once after the menu's "Hide this button": the app should now switch the Floating button setting off.
+pub fn take_hide() -> bool {
+    HIDE.swap(false, SeqCst)
+}
+
+/// The right-click menu: the tray menu's requests. A menu only closes when the user clicks elsewhere if its window is in
+/// front, so the button comes to the front for as long as the menu is open and the app that was there gets the keyboard back after.
+fn menu(h: HWND) {
+    use crate::tray;
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, w!("Open PC Pilot"));
+        let _ = AppendMenuW(m, MF_STRING, 2, w!("Hide this button"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 3, w!("Quit PC Pilot"));
+        let (prev, at) = (GetForegroundWindow(), cursor());
+        let _ = SetForegroundWindow(h);
+        let pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, h, None).0;
+        let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(m);
+        match pick {
+            1 => {
+                tray::raise(true);
+            }
+            2 => {
+                HIDE.store(true, SeqCst);
+                tray::wake();
+            }
+            3 => tray::quit(),
+            _ => {}
+        }
+        if pick != 1 && pick != 3 && prev != h && !prev.0.is_null() && IsWindow(Some(prev)).as_bool() {
+            let _ = SetForegroundWindow(prev);
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_NCHITTEST => {
@@ -157,6 +198,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 CLICKED.set(Some(Instant::now()));
                 crate::tray::raise(true);
             }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            menu(h);
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
@@ -393,6 +438,9 @@ fn session(sh: &Shared) {
                 DispatchMessageW(&msg);
             }
             continue;
+        }
+        if HIDE.load(SeqCst) {
+            sh.open.store(false, SeqCst); // the thread must not start a new session while the app is still catching up
         }
         if !sh.open.load(SeqCst) {
             break;

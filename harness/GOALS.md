@@ -24,9 +24,10 @@ Every sentence below is a goal, and every goal has a gate in `verify.ps1` that c
 | G15 | Nothing is left behind by the gate: no processes it started, no scheduled tasks. |
 | G16 | Closing apps asks first, refuses Windows' own programs and PC Pilot itself, stops only the program named (a throwaway copy of cmd.exe the gate starts), and honours the Settings switch. |
 | G17 | Voice text path: transcripts as a speech recogniser writes them ("at 4M", "sea drive", "p m", spoken numbers) are tidied and give the right action, and nothing runs unconfirmed. |
-| G18 | Floating button (`-Gui`): it opens when the main window is not in front, is always on top, never takes the keyboard focus or shows in Alt+Tab, is a small square on a screen, keeps animating, follows a real mouse drag and opens PC Pilot on a real click, is absent when switched off in the settings, and costs under 5% of a core. |
+| G18 | Floating button (`-Gui`): it opens when the main window is not in front, is always on top, never takes the keyboard focus or shows in Alt+Tab, is a small square on a screen, keeps animating, follows a real mouse drag and opens PC Pilot on a real click, opens a menu on a right click (Esc closes it and gives the keyboard back, "Hide this button" removes it at once and keeps it off), is absent when switched off in the settings, and costs under 5% of a core. |
 | G19 | Network questions: the adapter, gateway, Wi-Fi name and signal, router latency and name lookup agree with Windows (`Get-NetRoute`, `netsh wlan`, `Test-Connection`, `Resolve-DnsName`), and every app listed as connected really holds an established connection. |
 | G20 | Crash history: the counts of app crashes and hangs, unexpected shutdowns, planned restarts and disk errors agree with `Get-WinEvent` for the same 30 days, a question about a restart never restarts, and no answer carries a path or a name. |
+| G21 | Voice engine (needs a voice pack, else skipped): spoken test requests become the right text (word error rate 35% or less, with partial results) and the same action as typing them, shutdown and restart ask first, no audio is left behind, and a file that is not audio is refused. |
 
 ## Rules of the loop
 

@@ -97,6 +97,18 @@ function Invoke-GuiSession([string]$Exe, [string]$Model) {
   $unnamed = New-Object 'System.Collections.Generic.List[string]'; $badText = New-Object 'System.Collections.Generic.List[string]'
   $proc = $null
   try {
+    # no model on this PC: the first-run screen must not let Start be pressed
+    $env:PCPILOT_MODEL = Join-Path $data 'no_model_here.gguf'
+    $p0 = Start-Process $Exe -PassThru; $w0 = Gui-Window $p0.Id 40
+    if (-not $w0) { $problems.Add('no window for the model-missing check') }
+    else {
+      Start-Sleep -Seconds 2; $s0 = Gui-Find $w0 'Start'
+      if (-not $s0) { $problems.Add("no 'Start' control on the first-run screen when the model is missing") }
+      elseif ($s0.Current.IsEnabled) { $problems.Add('Start can be pressed while the model is missing') }
+      else { $steps.Add('Start waits for the model') }
+    }
+    Get-Process -Id $p0.Id -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2
+    $env:PCPILOT_MODEL = $Model
     $proc = Start-Process $Exe -PassThru
     $win = Gui-Window $proc.Id 40
     if (-not $win) { $problems.Add('no window appeared in 40 s'); throw 'nowin' }

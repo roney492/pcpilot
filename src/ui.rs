@@ -714,14 +714,43 @@ pub fn dropdown(ui: &mut Ui, p: &Pal, salt: &str, name: &str, items: &[&str], se
     let rot = |x: f32, y: f32| c + vec2(x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos());
     pa.add(Shape::line(vec![rot(-4.5, -2.0), rot(0.0, 2.5), rot(4.5, -2.0)], Stroke::new(1.8, p.text2)));
     let mut picked = None;
-    Popup::menu(&resp).id(pid).width(180.0).show(|ui| {
+    // roomy and soft: a rounded card a little wider than the button, lined up with its right edge, with a gap under it
+    let frame = Frame::new().fill(p.card).stroke(Stroke::new(1.0, p.card_border.lerp_to_gamma(p.focus, 0.3))).corner_radius(12).inner_margin(Margin::same(6)).shadow(p.shadow(26, 8));
+    Popup::menu(&resp).id(pid).align(RectAlign::BOTTOM_END).gap(6.0).frame(frame).width(216.0).show(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 3.0);
         for (i, it) in items.iter().enumerate() {
-            if ui.selectable_label(i == selected, RichText::new(*it).size(14.0)).clicked() {
+            if menu_row(ui, p, it, i == selected) {
                 picked = Some(i);
             }
         }
     });
     picked
+}
+
+/// One choice in a dropdown's menu: a tall rounded row, a soft highlight under the pointer, and a tick on the one in use.
+fn menu_row(ui: &mut Ui, p: &Pal, text: &str, selected: bool) -> bool {
+    let ctx = ui.ctx().clone();
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let st = states(&ctx, &resp, text, true);
+    resp.widget_info(|| WidgetInfo::selected(Role::MenuItem, true, selected, text));
+    let r = snap(&ctx, r);
+    let pa = ui.painter();
+    if selected {
+        pa.rect_filled(r, 9.0, p.accent.gamma_multiply(0.16));
+    }
+    pa.rect_filled(r, 9.0, p.active.gamma_multiply(st.h * if selected { 0.4 } else { 0.9 }));
+    pa.rect_filled(r, 9.0, Color32::from_black_alpha((50.0 * st.pr) as u8));
+    if st.fr > 0.0 {
+        pa.rect_stroke(r, 9.0, Stroke::new(2.0, p.focus.gamma_multiply(st.fr)), StrokeKind::Inside);
+    }
+    let (color, font) = if selected { (p.accent2, semibold(15.0)) } else { (p.text2.lerp_to_gamma(p.text, st.h), FontId::proportional(15.0)) };
+    pa.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, text, font, color);
+    if selected {
+        let c = pos2(r.right() - 20.0, r.center().y);
+        pa.add(Shape::line(vec![c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0), c + vec2(5.5, -3.5)], Stroke::new(2.0, p.accent2)));
+    }
+    resp.clicked()
 }
 
 /// Gradient progress bar with a slow shimmer while `busy`.

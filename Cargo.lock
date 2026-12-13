@@ -3052,13 +3052,14 @@ checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
 
 [[package]]
 name = "pcpilot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "dirs",
  "eframe",
  "embed-resource",
  "image",
+ "libloading 0.8.9",
  "llama-cpp-2",
  "raw-window-handle",
  "serde",

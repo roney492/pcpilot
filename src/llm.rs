@@ -148,6 +148,8 @@ impl Engine {
     }
 
     pub fn ask_in(&self, s: &mut Session<'_>, text: &str) -> Result<(String, Action), String> {
+        let fixed = crate::text::fix_typos(text); // "Retsrat my pc" reads as "Restart my pc"; the guard below sees the same words
+        let text = fixed.as_str();
         let json = self.complete_in(s, text)?;
         let a = serde_json::from_str::<Action>(&json).map_err(|e| format!("{e}: {json}"))?;
         let mut g = guard(text, a.clone());
@@ -592,6 +594,8 @@ pub const EVAL: &[(&str, &str)] = &[
 /// Phrasings that are not in the prompt's examples, kept apart so a regression shows up (`eval_heldout`).
 pub const HELDOUT: &[(&str, &str)] = &[
     ("please turn my computer off tonight at 11:30", r#"{"action":"shutdown","at":"23:30"}"#),
+    ("Retsrat my in next 30 min", r#"{"action":"restart","in_minutes":30}"#),
+    ("rebbot my pc in 20 minutes", r#"{"action":"restart","in_minutes":20}"#),
     ("power down in an hour", r#"{"action":"shutdown","in_minutes":60}"#),
     ("reboot the machine at 6 in the morning", r#"{"action":"restart","at":"06:00"}"#),
     ("i'm going out, make the laptop sleep", r#"{"action":"sleep"}"#),

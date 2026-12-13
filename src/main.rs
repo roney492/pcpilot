@@ -9,6 +9,7 @@ mod netdiag;
 mod pill;
 mod speech;
 mod text;
+mod voice;
 mod tray;
 mod ui;
 
@@ -60,7 +61,7 @@ fn main() {
     if let Some(d) = args.val("--data-dir") {
         unsafe { std::env::set_var("PCPILOT_DATA_DIR", d) }; // set before any thread starts
     }
-    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--help"].iter().any(|f| args.flag(f));
+    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--help"].iter().any(|f| args.flag(f));
     if cli {
         attach_console();
     }
@@ -83,6 +84,8 @@ const HELP: &str = "pcpilot --parse \"<text>\" [--json]\n\
 pcpilot --parse-batch <file>   (one prompt per line; one JSON line per prompt; the model loads once)\n\
 pcpilot --run \"<text>\" [--yes] [--json]\n\
         (add --voice to --parse or --run: the text came from a speech recogniser; spoken numbers become digits and every change asks)\n\
+pcpilot --transcribe <file.wav> [--json]   (needs the voice pack; PCPILOT_VOICE_PACK and PCPILOT_VOICE_MODEL name its folders)\n\
+pcpilot --hear <file.wav> [--yes] [--json]   (transcribe, then run it as a spoken request: every change asks)\n\
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
@@ -224,8 +227,20 @@ fn run_cli(args: &Args) -> i32 {
     if args.flag("--parse") && args.val("--parse").is_none() {
         return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --parse \"open Spotify\"", 2);
     }
+    if let Some(wav) = args.val("--transcribe") {
+        return match voice::transcribe_file(&wav) {
+            Ok(h) => emit(json_mode, json!({"ok": true, "text": h.text, "partials": h.partials, "audio_s": h.audio_s, "load_ms": h.load_ms as u64, "process_s": h.process_s}), &h.text, 0),
+            Err(e) => fail(json_mode, "voice_error", &e, 5),
+        };
+    }
+    // --hear: a recording stands in for the microphone: what it says is run as a spoken request
+    let heard = match args.val("--hear").map(|w| voice::transcribe_file(&w)) {
+        Some(Ok(h)) => Some(h.text),
+        Some(Err(e)) => return fail(json_mode, "voice_error", &e, 5),
+        None => None,
+    };
     // --voice: the text is what a speech recogniser wrote. Spoken numbers become digits, and everything asks first.
-    let voice = args.flag("--voice");
+    let voice = args.flag("--voice") || heard.is_some();
     let tidy = |t: String| if voice { speech::normalize_spoken(&t) } else { t };
     if let Some(text) = args.val("--parse").map(tidy) {
         if voice {
@@ -236,7 +251,7 @@ fn run_cli(args: &Args) -> i32 {
             Err((c, t, e)) => fail(json_mode, c, &t, e),
         };
     }
-    let Some(text) = args.val("--run").map(tidy) else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
+    let Some(text) = args.val("--run").or(heard).map(tidy) else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
     if voice {
         let _ = HEARD.set(text.clone());
     }
@@ -1135,6 +1150,14 @@ impl App {
     /// Keeps the floating button in step with the settings. When it is on screen is decided by its own thread.
     fn pill_update(&mut self, ctx: &Context) {
         use std::sync::atomic::Ordering::Relaxed;
+        if pill::take_hide() && self.prefs.button {
+            // "Hide this button" in the button's own menu: the button has closed itself, now the setting follows
+            self.prefs.button = false;
+            self.save_prefs();
+            if let Some(t) = &self.tray {
+                t.set_button(false);
+            }
+        }
         let want = self.persist && self.prefs.button && self.prefs.first_run_done && !self.quitting;
         if want {
             let sh = self.pill.clone();
@@ -1637,15 +1660,22 @@ impl App {
             ui::centered(ui, 680.0, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 self.model_card(ui, acts, false);
+                // PC Pilot has nothing to answer with until it has its model, so Start waits for it
+                let ready = self.fake || self.model_ok();
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_max_width((ui.available_width() - 110.0).max(200.0));
+                        if !ready {
+                            ui::label(ui, RichText::new("Download the model first, then press Start.").size(12.5).color(p.warn));
+                        }
                         ui::label(ui, RichText::new("PC Pilot never asks for administrator rights. If Windows shows an admin prompt, it is not from PC Pilot.").size(12.0).color(p.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui::button(ui, &p, "Start", ui::Kind::Primary, None).clicked() {
-                            acts.push(Act::Start);
-                        }
+                        ui.add_enabled_ui(ready, |ui| {
+                            if ui::button(ui, &p, "Start", ui::Kind::Primary, None).on_disabled_hover_text("Download the model first").clicked() {
+                                acts.push(Act::Start);
+                            }
+                        });
                     });
                 });
             });

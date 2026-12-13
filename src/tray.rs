@@ -4,7 +4,8 @@ use crate::ui::WINDOW_TITLE;
 use eframe::egui::Context;
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM};
@@ -16,6 +17,29 @@ pub enum Cmd {
     Quit,
     /// "Floating button" was clicked in the menu: the app flips its setting, then calls `set_button`.
     Button,
+}
+
+/// Where the floating button's own menu sends the same requests the tray menu makes.
+static LINK: OnceLock<(Sender<Cmd>, Context)> = OnceLock::new();
+
+pub fn send(cmd: Cmd) {
+    if let Some((tx, c)) = LINK.get() {
+        let _ = tx.send(cmd);
+        c.request_repaint();
+    }
+}
+
+/// Asks the app to draw a frame, so it sees what the button's menu left for it.
+pub fn wake() {
+    if let Some((_, c)) = LINK.get() {
+        c.request_repaint();
+    }
+}
+
+/// Quit, as the tray menu does it: the window must be drawing for the app to see the request.
+pub fn quit() {
+    raise(true);
+    send(Cmd::Quit);
 }
 
 /// Dropping this removes the icon from the tray.
@@ -41,6 +65,7 @@ pub fn start(ctx: &Context, button_on: bool) -> Option<Tray> {
     let button = CheckMenuItem::new("Floating button", true, button_on, None);
     menu.append_items(&[&open, &button, &PredefinedMenuItem::separator(), &quit]).ok()?;
     let (tx, rx) = channel();
+    let _ = LINK.set((tx.clone(), ctx.clone()));
     let (open_id, button_id, quit_id, c) = (open.id().clone(), button.id().clone(), quit.id().clone(), ctx.clone());
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         if e.id == open_id {

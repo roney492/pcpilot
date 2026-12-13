@@ -20,7 +20,7 @@ Ask it why your internet is slow, why an app crashed or why your PC restarted by
   <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=FFB020&labelColor=0E1729"></a>
 </p>
 
-**[Download](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
+**[Download page](https://roney492.github.io/pcpilot/)** &nbsp;·&nbsp; **[Releases](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
 
 <img src="assets/divider.svg" alt="" width="100%">
 
@@ -127,7 +127,7 @@ You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit
 
 PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
 
-A small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), and turn it off with the **Floating button** switch in Settings or the tray menu. It never takes the keyboard focus from the app you are typing in.
+A small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), or right-click it for a small menu (**Open PC Pilot**, **Hide this button**, **Quit PC Pilot**). Turn it off with the **Floating button** switch in Settings, the tray menu or that menu. It never takes the keyboard focus from the app you are typing in.
 
 Every launch starts a **new chat**; earlier chats stay in the sidebar, and the bin that appears on a row deletes one. Answers are written out as they arrive, and soft light drifts slowly behind the chat and the sidebar. All of the motion pauses when the window is not in front, and stops completely if you turn off animations in Windows (Settings, Accessibility, Visual effects).
 

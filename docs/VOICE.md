@@ -2,7 +2,7 @@
 
 Read this before touching anything voice related.
 
-**STATUS (2026-12-13): the owner chose Moonshine v2 streaming. Spike 0 (Python, same DLLs) is done and good. The text side is built (`--voice`). No microphone, library loading, orb or download exists yet.**
+**STATUS (2026-12-13): the owner chose Moonshine v2 streaming. The engine is in the app (`src/voice.rs`, step 2 below): `--transcribe <wav>` and `--hear <wav>` work against a voice pack and model folder named by `PCPILOT_VOICE_PACK` and `PCPILOT_VOICE_MODEL`, gate G21 checks them. The text side is built (`--voice`). There is no pack download, microphone, Settings switch or orb yet, so a normal install has no voice and Settings shows nothing about it.**
 
 Tags: [repo] checked in this repo; [measured] measured on the dev PC; [review] from the independent risk review, partly unchecked; [open] not tested.
 
@@ -15,6 +15,7 @@ A floating orb with a live transcript. Local only. Low memory. Transcription qua
 - [repo] `src/speech.rs`: `normalize_spoken` turns what a recogniser writes into what the parser expects: "ten minutes" to "10 minutes", "four thirty p m" to "4:30 pm", "forty five" to "45", "sea drive" to "c drive". "at 4M" or "at four M" (an AM that lost its A) becomes "at 4", never "in 4 minutes". Number words only change next to a time or unit word, so "open one note" stays as it is.
 - [repo] `plan_with(.., from_voice)` in `actions.rs`: a voice request always asks, even for a tool set to "Do it without asking". Read-only questions answer at once.
 - [repo] CLI: `--parse` and `--run` accept `--voice`; the JSON gains `heard`. Gate G17 and unit tests cover it. This is the test seam for the spoken path.
+- [repo] `src/voice.rs`: loads `moonshine.dll` and the pack's own `onnxruntime.dll` by full path with `libloading` (hand-written bindings from `moonshine-c-api.h`), loads the model with the file loader for a plain ASCII folder and from memory for any other name, `Engine::stream` / `Stream::add` / `text` / `finish`, and a small WAV reader (PCM 16-bit or float, mono or stereo, any rate). Nothing is written anywhere and no options are passed. CLI: `--transcribe <wav> [--json]` prints the text; `--hear <wav>` transcribes and then runs it as a spoken request (same path as `--run --voice`: every change asks). [measured] on this PC: Windows' own voices, 4 clips, word error rate 16% through the gate, load 0.4 to 0.5 s, 0.4 s to process a 3.6 s clip, 4 partial results; a pack folder and a model folder with accents in their names both load.
 
 ## Measured on the dev PC (Moonshine 0.1.6 DLLs via the Python wheel, 32 synthetic command clips per condition)
 
@@ -41,7 +42,7 @@ A floating orb with a live transcript. Local only. Low memory. Transcription qua
 ## Order of work
 
 1. Done: number tidy-up, forced confirmation, `--voice`, G17.
-2. Rust spike. [measured, scratch crate outside the repo, 2026-12-13] `libloading` loads `moonshine.dll` and `onnxruntime.dll` (Small model) from a pack folder and a model folder both named with accents. The text equals the Python text; a clip gives 2 to 5 partial results, then a final one; finishing takes 0 to 4 ms; the pack's own `onnxruntime.dll` is the module in use (the PC has an old one in System32); 200 streams on one transcriber hold at about 468 MB with no growth. One cost: `moonshine_load_transcriber_from_memory_files` keeps the model buffers resident (about 215 MB more than `moonshine_load_transcriber_from_files`, which showed +177 MB in Python), so use the file loader for ordinary paths and the memory loader only for non-ASCII ones. Still to do: bring this into the app as `--transcribe <wav> --json` with `PCPILOT_VOICE_PACK`, a clean-PC run (VC++ runtime), and G00 to G17 still passing.
+2. Rust spike. [measured, scratch crate outside the repo, 2026-12-13] `libloading` loads `moonshine.dll` and `onnxruntime.dll` (Small model) from a pack folder and a model folder both named with accents. The text equals the Python text; a clip gives 2 to 5 partial results, then a final one; finishing takes 0 to 4 ms; the pack's own `onnxruntime.dll` is the module in use (the PC has an old one in System32); 200 streams on one transcriber hold at about 468 MB with no growth. One cost: `moonshine_load_transcriber_from_memory_files` keeps the model buffers resident (about 215 MB more than `moonshine_load_transcriber_from_files`, which showed +177 MB in Python), so use the file loader for ordinary paths and the memory loader only for non-ASCII ones. Done in the app (`src/voice.rs`, `--transcribe`, `--hear`, gate G21). Still to do: a clean-PC run (VC++ runtime).
 3. Voice pack download with pinned hashes (a tampered file is refused), then a gate for it.
 4. Microphone capture and a level meter; an off-by-default Settings switch; a visible listening state.
 5. In-window orb and live transcript; the confirm card as today.

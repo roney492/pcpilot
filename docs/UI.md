@@ -30,6 +30,7 @@ A monitor with pilot wings (three feathers a side), on the accent gradient tile,
 
 ## Accessible names (AccessKit)
 
+- Dropdowns (`ui::dropdown`) open a rounded card as wide as 216 px, right-aligned under the button, with 38 px rows (`menu_row`): soft highlight under the pointer, a tick and accent text on the choice in use. First-run Start is disabled (with a hint and a tooltip) until the model file exists.
 - eframe's `accesskit` feature is on by default. Every custom widget sets `widget_info` with a role and a name: buttons, toggles (checkbox), dropdowns (combo box), chips and pills.
 - An icon-only button is named by `icon_name` (Menu, Back, New chat, Send, Settings, Delete). A new icon-only button needs an entry there, or it is just "Button" and G13 fails.
 - A widget that leaves the tree stays behind as a nameless container (`watch` and `end_frame`), because UI Automation clients trip over elements that vanish between listing and asking. New widgets should call `watch` (the `states` helper does).
