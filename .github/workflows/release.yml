@@ -1,0 +1,53 @@
+name: Build release asset
+
+# Manual. Builds the exe on a clean Windows runner and attaches it to an existing release, next to the
+# locally tested exe, under a name that includes the tag. It never replaces another asset.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach the build to (for example v0.1.2)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Make sure LLVM is present
+        shell: pwsh
+        run: if (-not (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { choco install llvm -y --no-progress }
+
+      - name: Build and test
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+
+      - name: Name the files and hash them
+        shell: pwsh
+        run: |
+          $name = "pcpilot-${{ inputs.tag }}-windows-x64.exe"
+          Copy-Item target\release\pcpilot.exe $name
+          $h = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$h  $name" | Out-File "$name.sha256" -Encoding ascii
+          "ASSET=$name" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
+
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" "$env:ASSET" "$env:ASSET.sha256" --repo "${{ github.repository }}"

@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # Rust crates (egui, llama-cpp-2, windows, ...). Minor and patch bumps arrive as one weekly pull request;
+  # CI builds and tests it, so a bad bump shows up red instead of reaching main.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps"
+
+  # The versions of the actions used in .github/workflows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

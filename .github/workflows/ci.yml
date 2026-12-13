@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  build-test:
+    name: Build, test, smoke test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # llama.cpp is compiled into the exe: it needs CMake (preinstalled) and libclang (for bindgen).
+      - name: Make sure LLVM is present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { choco install llvm -y --no-progress }
+          rustc --version; cargo --version; cmake --version | Select-Object -First 1
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Unit tests
+        run: cargo test --release --locked
+
+      # The model-backed evals are not run here (the model is 1 GB). They run locally through harness\verify.ps1.
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          $out = & .\target\release\pcpilot.exe --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch '--parse') { throw "pcpilot --help failed: $out" }
+          $v = (Get-Item .\target\release\pcpilot.exe).VersionInfo
+          Write-Host "Built: $($v.ProductName) $($v.FileVersion), $([math]::Round((Get-Item .\target\release\pcpilot.exe).Length/1MB,1)) MB"
+
+      - name: Repo hygiene gate (no personal paths, emails or secrets)
+        shell: pwsh
+        run: ./harness/verify.ps1 -Only G11
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcpilot-windows-x64
+          path: target/release/pcpilot.exe
+          retention-days: 14

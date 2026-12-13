@@ -1,0 +1,63 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="990" height="190" viewBox="0 0 990 190" role="img" aria-labelledby="t d">
+<title id="t">Why PC Pilot</title>
+<desc id="d">Four cards: one file, private, small, and safe.</desc>
+<defs>
+<linearGradient id="g1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2DA8FF"/><stop offset="1" stop-color="#22E0D0"/></linearGradient>
+<linearGradient id="gA" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFB020"/><stop offset="1" stop-color="#FF7A45"/></linearGradient>
+<linearGradient id="gG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34D399"/><stop offset="1" stop-color="#22E0D0"/></linearGradient>
+<linearGradient id="gB" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6C8CFF"/><stop offset="1" stop-color="#2DA8FF"/></linearGradient>
+<linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="k0"><rect x="0" y="0" width="237" height="190" rx="18"/></clipPath>
+</defs>
+<style>
+text{font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.card{fill:#0E1729;stroke:#22314F;stroke-width:1.2}
+.ico{animation:bob 3.6s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+.sw{animation:sw 5s ease-in-out infinite}
+@keyframes sw{0%{transform:translateX(-260px)}60%,100%{transform:translateX(260px)}}
+.h{font-size:19px;font-weight:700;fill:#E8EEFB}
+.p{font-size:13.5px;fill:#9AA8C7}
+</style>
+<!-- 1: one file -->
+<g>
+<rect class="card" x=".6" y=".6" width="235.8" height="188.8" rx="18"/>
+<g clip-path="url(#k0)"><rect x="0" y="0" width="237" height="4" fill="url(#g1)"/><rect class="sw" x="0" y="0" width="120" height="4" fill="url(#sweep)"/></g>
+<circle cx="52" cy="58" r="30" fill="#2DA8FF" opacity=".12"/>
+<g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#g1)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M-13-18h16l11 11v25a3 3 0 0 1-3 3h-24a3 3 0 0 1-3-3v-33a3 3 0 0 1 3-3z"/><path d="M3-18v11h11"/><path d="M-6 6h12M-6 12h8" stroke-width="2.2"/></g></g>
+<text class="h" x="24" y="114">One file</text>
+<text class="p" x="24" y="140">Download, double-click.</text>
+<text class="p" x="24" y="160">No installer, no wizard.</text>
+</g>
+<!-- 2: private -->
+<g transform="translate(251 0)">
+<rect class="card" x=".6" y=".6" width="235.8" height="188.8" rx="18"/>
+<g clip-path="url(#k0)"><rect x="0" y="0" width="237" height="4" fill="url(#gG)"/><rect class="sw" x="0" y="0" width="120" height="4" fill="url(#sweep)" style="animation-delay:.6s"/></g>
+<circle cx="52" cy="58" r="30" fill="#34D399" opacity=".12"/>
+<g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#gG)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="animation-delay:.4s"><rect x="-14" y="-3" width="28" height="22" rx="5"/><path d="M-8-3v-7a8 8 0 0 1 16 0v7"/><circle cx="0" cy="8" r="2.6" fill="#34D399"/></g></g>
+<text class="h" x="24" y="114">Private</text>
+<text class="p" x="24" y="140">Runs on your own PC.</text>
+<text class="p" x="24" y="160">No cloud. No telemetry.</text>
+</g>
+<!-- 3: small -->
+<g transform="translate(502 0)">
+<rect class="card" x=".6" y=".6" width="235.8" height="188.8" rx="18"/>
+<g clip-path="url(#k0)"><rect x="0" y="0" width="237" height="4" fill="url(#gB)"/><rect class="sw" x="0" y="0" width="120" height="4" fill="url(#sweep)" style="animation-delay:1.2s"/></g>
+<circle cx="52" cy="58" r="30" fill="#6C8CFF" opacity=".14"/>
+<g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#gB)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="animation-delay:.8s"><rect x="-13" y="-13" width="26" height="26" rx="5"/><rect x="-6" y="-6" width="12" height="12" rx="2"/><path d="M-7-19v6M0-19v6M7-19v6M-7 13v6M0 13v6M7 13v6M-19-7h6M-19 0h6M-19 7h6M13-7h6M13 0h6M13 7h6" stroke-width="2"/></g></g>
+<text class="h" x="24" y="114">Small</text>
+<text class="p" x="24" y="140">A 23 MB app plus a 1 GB model.</text>
+<text class="p" x="24" y="160">Runs on the CPU, no GPU needed.</text>
+</g>
+<!-- 4: safe -->
+<g transform="translate(753 0)">
+<rect class="card" x=".6" y=".6" width="235.8" height="188.8" rx="18"/>
+<g clip-path="url(#k0)"><rect x="0" y="0" width="237" height="4" fill="url(#gA)"/><rect class="sw" x="0" y="0" width="120" height="4" fill="url(#sweep)" style="animation-delay:1.8s"/></g>
+<circle cx="52" cy="58" r="30" fill="#FFB020" opacity=".13"/>
+<g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#gA)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="animation-delay:1.2s"><path d="M0-19L16-12V3C16 13 8 19 0 22C-8 19-16 13-16 3V-12Z"/><path d="M-7 1l5 5 9-11"/></g></g>
+<text class="h" x="24" y="114">Safe</text>
+<text class="p" x="24" y="140">A short list of actions only.</text>
+<text class="p" x="24" y="160">It always asks before it acts.</text>
+</g>
+</svg>
+

@@ -1,31 +1,74 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="pcpilot: say it, it does it, right on your PC" width="100%">
+<img src="assets/hero.svg" alt="PC Pilot: say it, it does it, right on your PC" width="100%">
 
 ### Tell your PC what to do, in plain words.
 **A tiny AI that lives on your computer. No cloud, no account, no setup wizard.**
 
 <p>
-  <a href="https://github.com/roney492/pcpilot/releases"><img alt="release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=flat-square&color=7c5cff"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white">
-  <img alt="built with Rust" src="https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=white">
-  <img alt="offline" src="https://img.shields.io/badge/runs-100%25%20offline-34d399?style=flat-square">
-  <img alt="telemetry none" src="https://img.shields.io/badge/telemetry-none-34d399?style=flat-square">
-  <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/license-Apache%202.0-22d3ee?style=flat-square"></a>
-  <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=fbbf24"></a>
+  <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
+  <a href="https://github.com/roney492/pcpilot/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/roney492/pcpilot/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0E1729"></a>
+  <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/license-Apache%202.0-22E0D0?style=for-the-badge&labelColor=0E1729"></a>
+</p>
+<p>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2DA8FF?style=flat-square&logo=windows&logoColor=white&labelColor=0E1729">
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-FFB020?style=flat-square&logo=rust&logoColor=white&labelColor=0E1729">
+  <img alt="Runs offline" src="https://img.shields.io/badge/runs-100%25%20offline-34D399?style=flat-square&labelColor=0E1729">
+  <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-34D399?style=flat-square&labelColor=0E1729">
+  <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=FFB020&labelColor=0E1729"></a>
 </p>
 
-**[Download](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
+**[Download](https://github.com/roney492/pcpilot/releases/latest)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
+
+<img src="assets/divider.svg" alt="" width="100%">
 
 </div>
-
----
 
 ## See it work
 
 <div align="center">
 <img src="assets/demo.svg" alt="Animated demo: type 'shut down my PC at 4am', confirm, and it is scheduled" width="100%">
 </div>
+
+<br>
+
+<div align="center">
+<img src="assets/features.svg" alt="One file. Private. Small. Safe." width="100%">
+</div>
+
+<div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
+
+## Try saying
+
+<div align="center">
+<img src="assets/examples.svg" alt="Examples that cycle: shut down at 4am, open Spotify, set the volume, check the C drive, see what uses memory, cancel" width="100%">
+</div>
+
+| You say | PC Pilot does |
+|---|---|
+| `shut down my PC at 4am` | asks, then schedules a shutdown for 04:00 |
+| `restart in 30 minutes` | asks, then schedules a restart |
+| `put the PC to sleep` | sleeps it |
+| `open Spotify` | starts an installed app |
+| `open youtube.com` | opens the page in your browser |
+| `set volume to 40` | sets the speaker volume |
+| `cancel that` | cancels the pending action |
+| `what's the C drive usage?` | tells you how full the drive is |
+| `what's using so much memory?` | lists the programs using the most memory |
+| `when was this PC started?` | tells you when it last booted |
+| `what's my battery level?` | reads the battery |
+
+<div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
+
+## How it works
+
+<div align="center">
+<img src="assets/how-it-works.svg" alt="You type a request, a small local model picks one action from a fixed list, you confirm, Windows does it. Cancel and nothing happens." width="100%">
+</div>
+
+The model never gets to run anything itself. Its answer is forced into a strict format that can only name one action from a short list, and your own code-side checks run before anything happens.
+
+## Screenshots
 
 <table>
   <tr>
@@ -38,7 +81,7 @@
   </tr>
   <tr>
     <td><img src="screenshots/dark_empty_980x680.png" alt="The empty chat with suggestion chips"></td>
-    <td><img src="screenshots/dark_firstrun_980x680.png" alt="First run: choose which tools pcpilot may use"></td>
+    <td><img src="screenshots/dark_firstrun_980x680.png" alt="First run: choose which tools PC Pilot may use"></td>
   </tr>
   <tr>
     <td align="center"><sub>A new chat, with ideas to try.</sub></td>
@@ -46,65 +89,33 @@
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="260"><img src="screenshots/buttons_states.png" alt="Yes and Cancel buttons: resting, hover, pressed, keyboard focus, and Cancel hover"></td>
+    <td valign="middle"><b>Buttons that respond.</b><br><br>From top to bottom: resting, hover (a soft glow and a 1 px lift), pressed, keyboard focus (a 2 px ring), and Cancel on hover. Yes and Cancel are the same height with a crisp one-pixel border at every display scale.<br><br>There are two themes, <b>Night Flight</b> (dark) and <b>Daylight</b>, and PC Pilot follows your Windows setting.</td>
+  </tr>
+</table>
+
 <sub>Screenshots use sample data.</sub>
-
-## Why
-
-You shouldn't need a cloud assistant, a subscription or a scripting course to say *"turn this PC off at 4am"*.
-
-| | |
-|---|---|
-| **One file** | Download `pcpilot.exe`, double-click, done. No installer wizard. |
-| **Private** | The model runs on your PC. Nothing you type leaves it. No telemetry. |
-| **Small** | The app is one ~23 MB file. The AI model (~1 GB) downloads once, on a button click, and runs on your CPU, so no special graphics card is needed. |
-| **Safe** | It can only do a short list of things, and it asks before it does them. |
-
-## Try saying
-
-| You say | pcpilot does |
-|---|---|
-| `shut down my PC at 4am` | schedules a shutdown for 04:00 |
-| `restart in 30 minutes` | schedules a restart |
-| `put the PC to sleep` | sleeps it |
-| `open Spotify` | starts an installed app |
-| `open youtube.com` | opens the page in your browser |
-| `set volume to 40` | sets the speaker volume |
-| `cancel that` | cancels the pending action |
-| `what's the C drive usage?` | tells you how full the drive is |
-| `what's using so much memory?` | lists the programs using the most memory |
-| `when was this PC started?` | tells you when it last booted |
-| `what's my battery level?` | reads the battery |
-
-## How it works
-
-```mermaid
-flowchart LR
-  A["You type<br/>'shut down at 4am'"] --> B["Small local model<br/>(llama.cpp)"]
-  B -->|"only a fixed list of actions"| C{"Confirm card"}
-  C -->|Yes| D["Windows does it"]
-  C -->|Cancel| E["Nothing happens"]
-```
-
-The model never gets to run anything itself. Its answer is forced into a strict format that can only name one action from a short list, and your own code-side checks run before anything happens.
 
 ## Safe by design
 
 - **Short whitelist.** Power, open apps, open websites, volume, "do it later", and read-only system info. Nothing else exists. There is no way to ask it to delete, install or send anything.
-- **You choose the tools.** On first run you tick what pcpilot may use. It remembers your choices. Change them any time in Settings.
-- **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down Mon 14 Dec at 04:00 (in 6h 20m)?"*.
+- **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
+- **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
-- **No admin rights, ever.** If Windows shows an admin prompt, it isn't from pcpilot.
+- **No admin rights, ever.** If Windows shows an admin prompt, it isn't from PC Pilot.
 - **Offline.** The internet is used once, to download the model.
 
 ## Get started
 
 You need Windows 10 or 11 (64-bit), a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
 
-1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
+1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases/latest) page.
 2. Double-click it. On first run, tick the things you want it to do.
 3. Click **Download model** (once, ~1 GB), then say what you want.
 
-> Windows may show a "Windows protected your PC" notice because the exe isn't code-signed yet. Choose **More info**, then **Run anyway**.
+> Windows may show a "Windows protected your PC" notice because the exe isn't code-signed yet. Choose **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it.
 
 ## Build from source
 
@@ -120,7 +131,7 @@ The first build compiles llama.cpp and takes a few minutes and several GB of dis
 
 ## Try it from the command line
 
-Dry-run mode prints what pcpilot *would* do and never touches your PC. Add `--json` for machine-readable output.
+Dry-run mode prints what PC Pilot *would* do and never touches your PC. Add `--json` for machine-readable output.
 
 ```powershell
 $env:PCPILOT_DRY_RUN = 1
@@ -133,11 +144,28 @@ cargo test --release                                     # unit tests
 
 `PCPILOT_DATA_DIR` points the app at a scratch folder instead of `%LOCALAPPDATA%\pcpilot`. Run `pcpilot.exe --help` for the rest. The full build plan is in [PLAN.md](PLAN.md).
 
+## Built with a verification gate
+
+"Done" is not something the build agent gets to say. [`harness/verify.ps1`](harness) re-runs every check from scratch against the built exe and decides:
+
+- **Goals as gates:** the exe is fresh, the model's own evals and an independent phrasing suite pass (with safety prompts at 100%), answers match Windows' own numbers, tools switched off are refused, strings are capitalised and say "PC Pilot", the repo has no personal data.
+- **A real-window check:** with `-Gui` it drives the actual app through Windows UI Automation: first run, ask, confirm, Yes, Cancel, restart with history kept, and button hover animation.
+- **Claims are re-checked:** `harness/claims.json` lists what the builder says is finished. Anything claimed but failing is reported as **false done**, and anything that passed before and fails now as a **regression**.
+- **The gate can't be edited by the builder:** its files are sealed with hashes, and `harness/loop.ps1` keeps looping fix, verify, fix until everything passes or progress stalls.
+
+```powershell
+powershell -File harness\verify.ps1 -Full -Gui
+```
+
+Every push and pull request is also built and tested by [GitHub Actions](.github/workflows/ci.yml), and Dependabot keeps the Rust crates and the workflows up to date.
+
 ## Status
 
 Early preview, tested on Windows 11 only. The exe is not code-signed yet, and it has not been tried on a clean PC.
 
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action on unusual wording, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, a request for it can come back as the nearest allowed action (with Open apps off, "open notepad" offers to open notepad.com instead), and nothing runs without your Yes. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
+Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
+
+<div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
 ## Credits
 

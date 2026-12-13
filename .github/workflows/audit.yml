@@ -1,0 +1,26 @@
+name: Dependency security audit
+
+# Checks Cargo.lock against the RustSec advisory database: weekly, and whenever the dependencies change.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    paths:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  checks: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

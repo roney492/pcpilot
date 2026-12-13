@@ -1,3 +1,13 @@
 /target
-# Only the full-size screenshots are kept in the repo
+# Screenshots: keep the 980x680 scenes and the button-state sheet; the rest are test artefacts
 /screenshots/*_720x520.png
+/screenshots/frames_*/
+/screenshots/focus_test.png
+/screenshots/buttons_scales.png
+/screenshots/*_focus_*.png
+/screenshots/*_hover_*.png
+/screenshots/*_press_*.png
+# Gate output (regenerated every run)
+/harness/runs/
+/harness/FAILURES.md
+/harness/last-report.md

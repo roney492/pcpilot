@@ -1,52 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300" role="img" aria-labelledby="t d">
-<title id="t">pcpilot</title>
-<desc id="d">Animated banner for pcpilot, a local Siri-like assistant for your PC</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" role="img" aria-labelledby="t d">
+<title id="t">PC Pilot</title>
+<desc id="d">Animated banner: PC Pilot, a local assistant for your Windows PC. A small plane flies across a night sky above the title.</desc>
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#1b1446"/></linearGradient>
-<linearGradient id="ac" x1="0" y1="0" x2="1" y2="0" spreadMethod="reflect">
-<stop offset="0" stop-color="#7c5cff"/><stop offset=".5" stop-color="#22d3ee"/><stop offset="1" stop-color="#7c5cff"/>
-<animateTransform attributeName="gradientTransform" type="translate" values="-.5 0;.5 0;-.5 0" dur="7s" repeatCount="indefinite"/>
-</linearGradient>
-<linearGradient id="bar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
-<radialGradient id="glow"><stop offset="0" stop-color="#7c5cff" stop-opacity=".55"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></radialGradient>
-<clipPath id="c1"><rect class="r1" x="275" y="196" width="0" height="44"/></clipPath>
-<clipPath id="c2"><rect class="r2" x="275" y="196" width="0" height="44"/></clipPath>
-<clipPath id="c3"><rect class="r3" x="275" y="196" width="0" height="44"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#060B16"/><stop offset=".6" stop-color="#0A1530"/><stop offset="1" stop-color="#0E2347"/></linearGradient>
+<linearGradient id="ac" x1="0" y1="0" x2="1" y2="0" spreadMethod="reflect"><stop offset="0" stop-color="#2DA8FF"/><stop offset=".5" stop-color="#22E0D0"/><stop offset="1" stop-color="#2DA8FF"/>
+<animateTransform attributeName="gradientTransform" type="translate" values="-.5 0;.5 0;-.5 0" dur="7s" repeatCount="indefinite"/></linearGradient>
+<linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2DA8FF"/><stop offset="1" stop-color="#22E0D0"/></linearGradient>
+<radialGradient id="horizon" cx=".5" cy="1" r=".75"><stop offset="0" stop-color="#22E0D0" stop-opacity=".55"/><stop offset=".45" stop-color="#2DA8FF" stop-opacity=".22"/><stop offset="1" stop-color="#2DA8FF" stop-opacity="0"/></radialGradient>
+<radialGradient id="halo"><stop offset="0" stop-color="#2DA8FF" stop-opacity=".7"/><stop offset="1" stop-color="#2DA8FF" stop-opacity="0"/></radialGradient>
+<path id="route" d="M-40 118C180 24 470 8 1000 62"/>
+<clipPath id="c1"><rect class="r1" x="296" y="214" width="0" height="46"/></clipPath>
+<clipPath id="c2"><rect class="r2" x="296" y="214" width="0" height="46"/></clipPath>
+<clipPath id="c3"><rect class="r3" x="296" y="214" width="0" height="46"/></clipPath>
+<clipPath id="c4"><rect class="r4" x="296" y="214" width="0" height="46"/></clipPath>
 </defs>
 <style>
 text{font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 .mono{font-family:ui-monospace,Consolas,"SFMono-Regular",Menlo,monospace}
-.bar{transform-box:fill-box;transform-origin:center;animation:wave 1.3s ease-in-out infinite}
-@keyframes wave{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
-.glow{transform-box:fill-box;transform-origin:center;animation:pulse 3.2s ease-in-out infinite}
-@keyframes pulse{0%,100%{transform:scale(.9);opacity:.6}50%{transform:scale(1.12);opacity:1}}
-.r1{animation:t1 12s infinite steps(22,end)}
-.r2{animation:t2 12s infinite steps(12,end)}
-.r3{animation:t3 12s infinite steps(16,end)}
-@keyframes t1{0%{width:0}13%{width:400px}29%{width:400px}30%,100%{width:0}}
-@keyframes t2{0%,33%{width:0}46%{width:240px}62%{width:240px}63%,100%{width:0}}
-@keyframes t3{0%,66%{width:0}79%{width:300px}95%{width:300px}96%,100%{width:0}}
-.caret{animation:blink 1s steps(1) infinite}
-@keyframes blink{50%{opacity:0}}
+.star{animation:tw 3.4s ease-in-out infinite}
+@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}
+.hz{animation:hz 6s ease-in-out infinite}
+@keyframes hz{0%,100%{opacity:.7}50%{opacity:1}}
+.mark{transform-box:fill-box;transform-origin:center;animation:fl 4.2s ease-in-out infinite}
+@keyframes fl{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-7px) rotate(-3deg)}}
+.pulse{transform-box:fill-box;transform-origin:center;animation:pu 3.2s ease-in-out infinite}
+@keyframes pu{0%,100%{transform:scale(.88);opacity:.55}50%{transform:scale(1.12);opacity:1}}
+.trail{stroke-dasharray:3 9;animation:tr 2.4s linear infinite}
+@keyframes tr{to{stroke-dashoffset:-24}}
+.r1{animation:t1 16s infinite steps(22,end)}
+.r2{animation:t2 16s infinite steps(12,end)}
+.r3{animation:t3 16s infinite steps(23,end)}
+.r4{animation:t4 16s infinite steps(23,end)}
+@keyframes t1{0%{width:0}10%{width:400px}23%{width:400px}24%,100%{width:0}}
+@keyframes t2{0%,25%{width:0}35%{width:220px}48%{width:220px}49%,100%{width:0}}
+@keyframes t3{0%,50%{width:0}60%{width:390px}73%{width:390px}74%,100%{width:0}}
+@keyframes t4{0%,75%{width:0}85%{width:390px}98%{width:390px}99%,100%{width:0}}
 </style>
-<rect width="900" height="300" rx="20" fill="url(#bg)"/>
-<rect x=".5" y=".5" width="899" height="299" rx="20" fill="none" stroke="#26305a"/>
-<circle class="glow" cx="120" cy="150" r="120" fill="url(#glow)"/>
-<g fill="url(#bar)">
-<rect class="bar" x="54"  y="130" width="12" height="40"  rx="6" style="animation-delay:0s"/>
-<rect class="bar" x="74"  y="118" width="12" height="64"  rx="6" style="animation-delay:-.25s;animation-duration:1.1s"/>
-<rect class="bar" x="94"  y="104" width="12" height="92"  rx="6" style="animation-delay:-.5s;animation-duration:1.5s"/>
-<rect class="bar" x="114" y="90"  width="12" height="120" rx="6" style="animation-delay:-.15s;animation-duration:1.25s"/>
-<rect class="bar" x="134" y="104" width="12" height="92"  rx="6" style="animation-delay:-.65s;animation-duration:1.4s"/>
-<rect class="bar" x="154" y="118" width="12" height="64"  rx="6" style="animation-delay:-.4s;animation-duration:1.15s"/>
-<rect class="bar" x="174" y="130" width="12" height="40"  rx="6" style="animation-delay:-.8s"/>
+<rect width="960" height="320" rx="22" fill="url(#bg)"/>
+<ellipse class="hz" cx="480" cy="352" rx="560" ry="150" fill="url(#horizon)"/>
+<!-- stars -->
+<g fill="#CFE6FF">
+<circle class="star" cx="52" cy="40" r="1.6"/><circle class="star" cx="130" cy="86" r="1.2" style="animation-delay:.6s"/><circle class="star" cx="214" cy="30" r="1.4" style="animation-delay:1.1s"/>
+<circle class="star" cx="330" cy="62" r="1.1" style="animation-delay:1.8s"/><circle class="star" cx="470" cy="28" r="1.5" style="animation-delay:.3s"/><circle class="star" cx="590" cy="78" r="1.2" style="animation-delay:2.2s"/>
+<circle class="star" cx="702" cy="34" r="1.7" style="animation-delay:1.4s"/><circle class="star" cx="808" cy="92" r="1.2" style="animation-delay:.9s"/><circle class="star" cx="900" cy="48" r="1.5" style="animation-delay:2.6s"/>
+<circle class="star" cx="920" cy="150" r="1.1" style="animation-delay:.2s"/><circle class="star" cx="36" cy="188" r="1.3" style="animation-delay:1.7s"/><circle class="star" cx="180" cy="150" r="1" style="animation-delay:2.9s"/>
 </g>
-<text x="855" y="40" font-size="13" letter-spacing="3" text-anchor="end" fill="#6b74a0">LOCAL · PRIVATE · OFFLINE</text>
-<text x="235" y="118" font-size="76" font-weight="800" letter-spacing="-1" fill="url(#ac)">pcpilot</text>
-<text x="238" y="164" font-size="22" fill="#a9b1d6">Say it. It does it. Right on your PC.</text>
-<rect x="235" y="190" width="620" height="56" rx="14" fill="#0f1634" stroke="#26305a"/>
-<text x="252" y="227" font-size="30" font-weight="700" fill="#22d3ee">›</text>
-<text class="mono" x="275" y="226" font-size="26" fill="#e6e9f5" clip-path="url(#c1)">shut down my PC at 4am</text>
-<text class="mono" x="275" y="226" font-size="26" fill="#e6e9f5" clip-path="url(#c2)">open Spotify</text>
-<text class="mono" x="275" y="226" font-size="26" fill="#e6e9f5" clip-path="url(#c3)">set volume to 40</text>
+<!-- the flight path and the plane -->
+<use href="#route" fill="none" stroke="#2DA8FF" stroke-opacity=".5" stroke-width="1.6" class="trail"/>
+<g>
+<animateMotion dur="14s" repeatCount="indefinite" rotate="auto"><mpath href="#route"/></animateMotion>
+<circle r="16" fill="url(#halo)"/>
+<path d="M13 0L-11-9L-6 0L-11 9Z" fill="url(#tile)"/>
+<path d="M13 0L-6 0L-11 9Z" fill="#0A1530" opacity=".28"/>
+</g>
+<!-- the PC Pilot mark -->
+<g class="mark">
+<circle class="pulse" cx="140" cy="166" r="84" fill="url(#halo)"/>
+<rect x="84" y="110" width="112" height="112" rx="28" fill="#0E1729" stroke="url(#tile)" stroke-width="2.5"/>
+<path d="M140 134L166 196L140 184L114 196Z" fill="url(#tile)"/>
+<path d="M140 134L140 184L114 196Z" fill="#0A1530" opacity=".25"/>
+</g>
+<text x="262" y="122" font-size="13" font-weight="600" letter-spacing="4" fill="#6F7FA6">LOCAL · PRIVATE · OFFLINE</text>
+<text x="258" y="196" font-size="78" font-weight="800" letter-spacing="-2" fill="url(#ac)">PC Pilot</text>
+<text x="620" y="194" font-size="22" fill="#A9B7D8">Say it. It does it.</text>
+<rect x="244" y="206" width="672" height="62" rx="16" fill="#0E1729" stroke="#22314F"/>
+<rect x="244.5" y="206.5" width="671" height="61" rx="15.5" fill="none" stroke="url(#ac)" stroke-opacity=".35"/>
+<text x="266" y="248" font-size="30" font-weight="700" fill="#22E0D0">›</text>
+<text class="mono" x="296" y="247" font-size="26" fill="#E8EEFB" clip-path="url(#c1)">shut down my PC at 4am</text>
+<text class="mono" x="296" y="247" font-size="26" fill="#E8EEFB" clip-path="url(#c2)">open Spotify</text>
+<text class="mono" x="296" y="247" font-size="26" fill="#E8EEFB" clip-path="url(#c3)">what's using my memory?</text>
+<text class="mono" x="296" y="247" font-size="26" fill="#E8EEFB" clip-path="url(#c4)">how full is my C drive?</text>
+<rect x=".5" y=".5" width="959" height="319" rx="22" fill="none" stroke="#22314F"/>
 </svg>
