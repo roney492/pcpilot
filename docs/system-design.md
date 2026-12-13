@@ -73,6 +73,7 @@ flowchart TD
 | [`src/download.rs`](../src/download.rs) | The one-time, resumable, checksummed model download |
 | [`src/tray.rs`](../src/tray.rs) | Tray icon, hide to tray, one running copy per data folder |
 | [`src/pill.rs`](../src/pill.rs) | The floating button window |
+| [`src/crashes.rs`](../src/crashes.rs) | Crash history from the Windows event logs: why an app crashed, why the PC restarted or blue screened |
 | [`src/netdiag.rs`](../src/netdiag.rs) | Network questions: why the internet is slow or down, why Wi-Fi will not connect, which apps use the network |
 | [`src/text.rs`](../src/text.rs) | How every user-visible string is shaped: times, durations, sizes |
 | [`src/ui.rs`](../src/ui.rs) | Palettes, custom widgets, the tool rows used by first run and Settings |

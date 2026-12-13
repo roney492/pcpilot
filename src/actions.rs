@@ -96,6 +96,10 @@ pub enum What {
     Network,
     /// Which apps are using the network.
     TopNetwork,
+    /// Which apps crashed or froze, and why: from the Windows event log.
+    AppCrashes,
+    /// Whether the PC blue screened or shut down unexpectedly, when and why.
+    SystemCrashes,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -115,6 +119,9 @@ pub enum Action {
         drive: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<u32>,
+        /// The program a crash question is about ("why did chrome crash").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
     },
     Cancel,
     #[serde(rename = "none")]
@@ -303,7 +310,7 @@ const G_URL: &str = r#"url ::= "{\"action\":\"open_url\",\"url\":\"https://" [a-
 const G_VOLUME: &str = r#"volume ::= "{\"action\":\"set_volume\",\"level\":" level when "}"
 level ::= "100" | [1-9]?[0-9]
 "#;
-const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))? | "network\"" | "top_network\"" (",\"count\":" ("10" | [1-9]))?) "}"
+const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))? | "network\"" | "top_network\"" (",\"count\":" ("10" | [1-9]))? | "app_crashes\"" (",\"app\":\"" [A-Za-z0-9 ._+-]{1,30} "\"")? | "system_crashes\"") "}"
 "#;
 const G_WHEN_ON: &str = r#"when ::= ("," "\"at\":\"" hh ":" mm "\"" | "," "\"in_minutes\":" int)?
 hh ::= [01][0-9] | "2" [0-3]
@@ -435,6 +442,7 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
             What::Battery => "Check the battery?".into(),
             What::BootTime => "Check when this PC started?".into(),
             What::Network | What::TopNetwork => "Check the network?".into(),
+            What::AppCrashes | What::SystemCrashes => "Check the crash history?".into(),
         },
         Action::Cancel | Action::Nothing { .. } => String::new(),
     };
@@ -640,9 +648,10 @@ pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime, fr
                 return Plan::Reply("I can only open web addresses that start with https://.".into());
             }
         }
-        Action::SystemInfo { drive, count, .. } => {
+        Action::SystemInfo { drive, count, app, .. } => {
             *drive = drive.take().map(|d| d.trim().trim_end_matches(':').to_uppercase());
             *count = count.map(|c| c.clamp(1, 10));
+            *app = app.take().map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
         }
         _ => {}
     }
@@ -698,8 +707,8 @@ pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
         format!("Done. Scheduled for {}. You can cancel it any time.", text::mid_sentence(&text::when_phrase(t, text_when)))
     };
     match (&job.action, job.fire_at) {
-        (Action::SystemInfo { what, drive, count }, _) => {
-            let (text, data, rows) = system_info(*what, drive.as_deref(), *count)?;
+        (Action::SystemInfo { what, drive, count, app }, _) => {
+            let (text, data, rows) = system_info(*what, drive.as_deref(), *count, app.as_deref())?;
             Ok(Outcome { text, data, rows, is_answer: true, ..Default::default() })
         }
         (Action::Shutdown { .. } | Action::Restart { .. }, when) => {
@@ -1150,7 +1159,7 @@ fn fast_startup_on() -> bool {
     r.is_ok() && data == 1
 }
 
-fn system_info(what: What, drive: Option<&str>, count: Option<u32>) -> Result<(String, Value, Vec<Row>), ExecErr> {
+fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<&str>) -> Result<(String, Value, Vec<Row>), ExecErr> {
     let none = Vec::new;
     match what {
         What::Disk => {
@@ -1201,6 +1210,11 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>) -> Result<(S
         }
         What::TopNetwork => {
             let (text, data) = crate::netdiag::top_apps(count);
+            Ok((text, data, none()))
+        }
+        What::AppCrashes | What::SystemCrashes => {
+            let scope = if what == What::AppCrashes { crate::crashes::Scope::Apps } else { crate::crashes::Scope::Pc };
+            let (text, data) = crate::crashes::report(scope, app);
             Ok((text, data, none()))
         }
         What::TopMemory => {
@@ -1277,7 +1291,7 @@ mod tests {
             (Action::LaunchApp { app: "Notepad".into(), when: When::default() }, |p| p.tools.launch_app.enabled = false, "Opening apps is turned off in Settings."),
             (Action::OpenUrl { url: "https://bbc.com".into(), when: When::default() }, |p| p.tools.open_url.enabled = false, "Opening websites is turned off in Settings."),
             (Action::SetVolume { level: 40, when: When::default() }, |p| p.tools.volume.enabled = false, "Changing the volume is turned off in Settings."),
-            (Action::SystemInfo { what: What::Memory, drive: None, count: None }, |p| p.tools.system_info.enabled = false, "System info is turned off in Settings."),
+            (Action::SystemInfo { what: What::Memory, drive: None, count: None, app: None }, |p| p.tools.system_info.enabled = false, "System info is turned off in Settings."),
             (Action::CloseApp { app: "Notepad".into(), when: When::default() }, |p| p.tools.close_app.enabled = false, "Closing apps is turned off in Settings."),
             (Action::Restart { when: at("04:00") }, |p| p.tools.schedule.enabled = false, "Scheduling is turned off in Settings."),
         ];
@@ -1339,9 +1353,9 @@ mod tests {
             Action::Sleep { when: When::default() },
             Action::SetVolume { level: 40, when: When::default() },
             Action::OpenUrl { url: "https://youtube.com/watch".into(), when: When::default() },
-            Action::SystemInfo { what: What::Disk, drive: Some("D".into()), count: None },
-            Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3) },
-            Action::SystemInfo { what: What::BootTime, drive: None, count: None },
+            Action::SystemInfo { what: What::Disk, drive: Some("D".into()), count: None, app: None },
+            Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3), app: None },
+            Action::SystemInfo { what: What::BootTime, drive: None, count: None, app: None },
             Action::Nothing { say: "i can't do that.".into() },
         ];
         for a in jobs {
@@ -1363,7 +1377,7 @@ mod tests {
         off.tools.system_info.enabled = false;
         off.tools.close_app.enabled = false;
         off.tools.schedule.enabled = false;
-        for a in [Action::CloseApp { app: "x".into(), when: When::default() }, Action::Shutdown { when: When::default() }, Action::LaunchApp { app: "x".into(), when: When::default() }, Action::OpenUrl { url: "https://a.b".into(), when: When::default() }, Action::SetVolume { level: 1, when: When::default() }, Action::SystemInfo { what: What::Memory, drive: None, count: None }, Action::Cancel] {
+        for a in [Action::CloseApp { app: "x".into(), when: When::default() }, Action::Shutdown { when: When::default() }, Action::LaunchApp { app: "x".into(), when: When::default() }, Action::OpenUrl { url: "https://a.b".into(), when: When::default() }, Action::SetVolume { level: 1, when: When::default() }, Action::SystemInfo { what: What::Memory, drive: None, count: None, app: None }, Action::Cancel] {
             if let Plan::Disabled(m) = plan(a, &off, &st, t) {
                 caps(&m);
             }
@@ -1393,7 +1407,7 @@ mod tests {
         let a: Action = serde_json::from_str(r#"{"action":"set_volume","level":40}"#).unwrap();
         assert_eq!(a, Action::SetVolume { level: 40, when: When::default() });
         let a: Action = serde_json::from_str(r#"{"action":"system_info","what":"top_memory","count":3}"#).unwrap();
-        assert_eq!(a, Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3) });
+        assert_eq!(a, Action::SystemInfo { what: What::TopMemory, drive: None, count: Some(3), app: None });
         let a: Action = serde_json::from_str(r#"{"action":"none","say":"I can't do that yet."}"#).unwrap();
         assert!(matches!(a, Action::Nothing { .. }));
         assert_eq!(serde_json::to_string(&Action::Cancel).unwrap(), r#"{"action":"cancel"}"#);
@@ -1487,17 +1501,17 @@ mod tests {
 
     #[test]
     fn read_only_answers_are_real() {
-        let disk = system_info(What::Disk, Some("C"), None).ok().unwrap();
+        let disk = system_info(What::Disk, Some("C"), None, None).ok().unwrap();
         assert!(disk.0.starts_with("Your C: drive is "), "{}", disk.0);
-        let err = system_info(What::Disk, Some("Q"), None).err();
+        let err = system_info(What::Disk, Some("Q"), None, None).err();
         if let Some(e) = err {
             assert_eq!(e.text, "I couldn't find a Q: drive on this PC.");
         }
-        let mem = system_info(What::Memory, None, None).ok().unwrap();
+        let mem = system_info(What::Memory, None, None, None).ok().unwrap();
         assert!(mem.0.starts_with("Memory: "), "{}", mem.0);
-        let top = system_info(What::TopMemory, None, Some(3)).ok().unwrap();
+        let top = system_info(What::TopMemory, None, Some(3), None).ok().unwrap();
         assert!(top.2.len() == 3 && top.2[0].bytes >= top.2[1].bytes);
-        assert!(system_info(What::BootTime, None, None).ok().unwrap().0.starts_with("This PC last started"));
+        assert!(system_info(What::BootTime, None, None, None).ok().unwrap().0.starts_with("This PC last started"));
     }
 
     #[test]
@@ -1640,7 +1654,7 @@ mod tests {
         assert!(asks(&p, act(), true), "voice asks anyway");
         assert!(asks(&p, Action::Shutdown { when: When::default() }, true));
         // a question is read-only: no card to confirm
-        assert!(!asks(&p, Action::SystemInfo { what: What::Memory, drive: None, count: None }, true));
+        assert!(!asks(&p, Action::SystemInfo { what: What::Memory, drive: None, count: None, app: None }, true));
     }
 
     #[test]

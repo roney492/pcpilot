@@ -8,7 +8,7 @@ Tags: [repo] checked in this repo; [measured] measured on the dev PC; [review] f
 
 ## What the owner wants
 
-A floating, Siri-like orb with a live transcript. Local only. Low memory. Transcription quality comes before everything else.
+A floating orb with a live transcript. Local only. Low memory. Transcription quality comes before everything else.
 
 ## Built so far
 
@@ -36,7 +36,7 @@ A floating, Siri-like orb with a live transcript. Local only. Low memory. Transc
 - [review] Capture with the `windows` crate (WASAPI), which is already a dependency; `cpal` is not needed. Moonshine resamples.
 - [review] Privacy: the microphone is open only while listening, with a visible state. Never set `save_input_wav_path` or `log_output_text`, and set `return_audio_data` false. The transcript text is saved in chat history; say so in Settings.
 - [review] Wake word means an always-open microphone and has no API in the header. Treat it as a separate project, later or never.
-- [review] The orb goes in the main window first. A transparent always-on-top window is not available on the dev PC (wgpu runs on Vulkan, no alpha swap chain); an opaque always-on-top window with Windows-drawn rounded corners works, and the floating button (`pill.rs`, see ARCHITECTURE.md) is that window. The listening orb can grow out of the button. A hidden main window does not draw, so the button must raise it directly.
+- [review] The orb goes in the main window first. A transparent always-on-top window is not available on the dev PC (wgpu runs on Vulkan, no alpha swap chain); a native layered window drawn by hand with per-pixel alpha works on any driver, and the floating button (`pill.rs`, see ARCHITECTURE.md) is that window. The listening orb can grow out of the button. A hidden main window does not draw, so the button must raise it directly.
 
 ## Order of work
 

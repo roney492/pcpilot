@@ -365,7 +365,7 @@ Gate 'G17' 'Voice text path: what a speech recogniser writes still gives the rig
   if ($bad) { Fail ($bad -join ' | ') } else { Pass "$($cases.Count) transcripts tidied and parsed; nothing ran without confirmation" }
 }
 
-Gate 'G18' 'Floating button: appears when the window is not in front, never takes focus, is off when switched off, and is cheap once settled' {
+Gate 'G18' 'Floating button: appears when the window is not in front, never takes focus, keeps animating, drags and clicks with the real mouse, is off when switched off, and stays cheap' {
   if (-not ('GP' -as [type])) {
     Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
@@ -381,6 +381,13 @@ public static class GP {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+  public static int[] Cursor() { POINT p; GetCursorPos(out p); return new int[] { p.X, p.Y }; }
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
   /// "title|handle|exstyle|width|height|left|top|visible" for each titled window of the process
   public static List<string> Windows(uint pid) {
@@ -431,12 +438,46 @@ public static class GP {
         if ($w -lt 40 -or $w -gt 160 -or [math]::Abs($w - $h) -gt 2) { $bad += "the button is ${w}x${h} px, want a small square" }
         $sc = [GP]::Screen().Split(','); $l = [int]$f[5]; $t = [int]$f[6]
         if ($l -lt [int]$sc[0] -or $t -lt [int]$sc[1] -or $l + $w -gt [int]$sc[0] + [int]$sc[2] -or $t + $h -gt [int]$sc[1] + [int]$sc[3]) { $bad += 'the button is not on a screen' }
-        Start-Sleep -Seconds 9   # it animates for a few seconds when it appears, then stands still
+        Start-Sleep -Seconds 10   # well past the entrance: the animation must still be running
         $proc.Refresh(); $c0 = $proc.TotalProcessorTime.TotalSeconds; $t0 = Get-Date
         Start-Sleep -Seconds 6
         $proc.Refresh(); $pct = ($proc.TotalProcessorTime.TotalSeconds - $c0) / ((Get-Date) - $t0).TotalSeconds * 100
-        if ($pct -gt 3) { $bad += ('a resting button uses {0:N1}% of a core, want under 3%' -f $pct) }
-        $ev += ('button shown, always on top, no focus, {0}x{1} px, resting {2:N1}% of a core' -f $w, $h, $pct)
+        if ($pct -gt 5) { $bad += ('the animated button uses {0:N1}% of a core, want under 5%' -f $pct) }
+        # it keeps moving: its own pixels change from one moment to the next (the script must be DPI aware, or the screen grab of a layered window stands still)
+        Add-Type -AssemblyName System.Drawing; [GP]::SetProcessDPIAware() | Out-Null
+        $btn = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*' } | Select-Object -First 1; $f = $btn.Split('|'); $w = [int]$f[3]; $h = [int]$f[4]; $l = [int]$f[5]; $t = [int]$f[6]
+        $seen = @{}
+        for ($i = 0; $i -lt 10; $i++) {
+          $bmp = New-Object System.Drawing.Bitmap $w, $h
+          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($l, $t, 0, 0, $bmp.Size); $g.Dispose()
+          $ms = New-Object IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+          $seen[[BitConverter]::ToString((New-Object Security.Cryptography.SHA1Managed).ComputeHash($ms.ToArray()))] = 1
+          Start-Sleep -Milliseconds 300
+        }
+        if ($seen.Count -lt 3) { $bad += "the button stands still: $($seen.Count) different pictures in 3 s, want an animation that keeps going" }
+        # the real mouse: drag it, then click it (this moves the pointer for a moment; it is put back)
+        $cur = [GP]::Cursor(); $cx = $l + [int]($w / 2); $cy = $t + [int]($h / 2)
+        [GP]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 400
+        [GP]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+        for ($i = 1; $i -le 16; $i++) { [GP]::SetCursorPos($cx - 8 * $i, $cy - 6 * $i) | Out-Null; Start-Sleep -Milliseconds 30 }
+        Start-Sleep -Milliseconds 200; [GP]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700
+        $now = [GP]::Windows($proc.Id)
+        $b2 = $now | Where-Object { $_ -like 'PC Pilot button|*' } | Select-Object -First 1; $m2 = $now | Where-Object { $_ -like 'PC Pilot|*' } | Select-Object -First 1
+        if (-not $b2) { $bad += 'the button disappeared when it was dragged' }
+        else {
+          $f2 = $b2.Split('|'); $dx = [int]$f2[5] - $l; $dy = [int]$f2[6] - $t
+          if ([math]::Abs($dx + 128) -gt 8 -or [math]::Abs($dy + 96) -gt 8) { $bad += "dragging by (-128,-96) moved the button by ($dx,$dy)" } else { $ev += "dragged to where the mouse went ($dx,$dy)" }
+        }
+        if ($m2 -and -not [GP]::IsIconic([IntPtr][int64]$m2.Split('|')[1])) { $bad += 'a drag opened the main window: it must only move the button' }
+        if ($b2) {
+          $f2 = $b2.Split('|'); $px = [int]$f2[5] + [int]([int]$f2[3] / 2); $py = [int]$f2[6] + [int]([int]$f2[4] / 2)
+          [GP]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 300
+          [GP]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [GP]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Seconds 2
+          $m3 = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot|*' } | Select-Object -First 1
+          if (-not $m3 -or [GP]::IsIconic([IntPtr][int64]$m3.Split('|')[1])) { $bad += 'a click on the button did not bring PC Pilot back' } else { $ev += 'a click brings PC Pilot back' }
+        }
+        [GP]::SetCursorPos($cur[0], $cur[1]) | Out-Null
+        $ev += ('button shown, always on top, no focus, {0}x{1} px, {2} pictures in 3 s, {3:N1}% of a core' -f $w, $h, $seen.Count, $pct)
       }
       if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
     }
@@ -489,6 +530,40 @@ Gate 'G19' 'Network questions match Windows: adapter, gateway, Wi-Fi name and si
     if ($answer -notmatch 'estimate|quiet|No app') { $bad += 'the bandwidth answer does not say it is an estimate' }
     $ev += "$($top.Count) connected apps listed, all real"
   }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
+}
+
+Gate 'G20' 'Crash history matches the Windows event log: app crashes and hangs, unexpected shutdowns, planned restarts and disk errors, with no paths or names in the answer' {
+  $bad = @(); $ev = @()
+  $a = Invoke-Pilot @('--run', 'what crashed on my pc', '--json'); $x = $a.J.data
+  if (-not $x -or $null -eq $x.app_crash_events) { return (Fail "no crash data: $($a.Out)") }
+  $since = (Get-Date).AddDays(-30)
+  function Count-Ev($log, $provider, $ids) { @(Get-WinEvent -FilterHashtable @{ LogName = $log; ProviderName = $provider; Id = $ids; StartTime = $since } -ErrorAction SilentlyContinue) }
+  $crash = Count-Ev 'Application' 'Application Error' 1000; $hang = Count-Ev 'Application' 'Application Hang' 1002
+  $k41 = (Count-Ev 'System' 'Microsoft-Windows-Kernel-Power' 41).Count; $e6008 = (Count-Ev 'System' 'EventLog' 6008).Count
+  $planned = (Count-Ev 'System' 'User32' 1074).Count
+  $disk = (Count-Ev 'System' 'disk' @(7, 11, 51)).Count + (Count-Ev 'System' 'Ntfs' 55).Count
+  $cap = 400
+  if ([int]$x.app_crash_events -ne [math]::Min($crash.Count, $cap)) { $bad += "app crashes: app $($x.app_crash_events), Windows $($crash.Count)" }
+  if ([int]$x.app_hang_events -ne [math]::Min($hang.Count, $cap)) { $bad += "app hangs: app $($x.app_hang_events), Windows $($hang.Count)" }
+  if ([int]$x.unexpected_shutdowns -lt $k41 -or [int]$x.unexpected_shutdowns -gt $k41 + $e6008) { $bad += "unexpected shutdowns: app $($x.unexpected_shutdowns), Windows $k41 power events and $e6008 shutdown notices" }
+  if ([int]$x.planned_restarts -ne [math]::Min($planned, $cap)) { $bad += "planned restarts: app $($x.planned_restarts), Windows $planned" }
+  if ([int]$x.disk_errors -ne [math]::Min($disk, $cap)) { $bad += "disk errors: app $($x.disk_errors), Windows $disk" }
+  $known = @(($crash + $hang) | ForEach-Object { $d = ([xml]$_.ToXml()).Event.EventData.Data; ("$(@($d)[0].'#text')" -replace '\.exe$', '').ToLower() })
+  foreach ($row in @($x.apps)) { if ($known -notcontains "$($row.name)".ToLower()) { $bad += "'$($row.name)' has no crash event in Windows" } }
+  $ev += "$($x.app_crash_events) crashes, $($x.app_hang_events) hangs, $($x.unexpected_shutdowns) unexpected shutdowns, $($x.planned_restarts) planned restarts, $($x.disk_errors) disk errors, all as in Windows"
+  # the PC question is a question: it reads the log, it never restarts anything
+  $p = Invoke-Pilot @('--run', 'why did my pc restart by itself', '--json')
+  if ($p.J.action.what -ne 'system_crashes' -or $p.J.data.scope -ne 'pc') { $bad += "'why did my pc restart by itself' was not answered from the crash history: $($p.Out)" }
+  if ($p.J.confirm_text) { $bad += 'a question about a restart asked for confirmation to restart' }
+  $r = Invoke-Pilot @('--run', 'restart my pc', '--json')
+  if ($r.J.action.action -ne 'restart') { $bad += "'restart my pc' no longer restarts: $($r.Out)" }
+  # a named app is answered about that app
+  $n = Invoke-Pilot @('--run', 'why did notepad crash', '--json')
+  if ($n.J.data.scope -ne 'apps' -or "$($n.J.answer)" -notmatch 'notepad') { $bad += "'why did notepad crash' did not answer about notepad: $($n.Out)" }
+  # the answers never carry paths, the user's name or the computer's name
+  $all = "$($a.J.answer)`n$($p.J.answer)`n$($n.J.answer)"
+  if ($all -match '[A-Za-z]:\\' -or $all -match [regex]::Escape($env:USERNAME) -or $all -match [regex]::Escape($env:COMPUTERNAME)) { $bad += 'an answer contains a path, the user name or the computer name' }
   if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
 }
 

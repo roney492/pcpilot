@@ -4,6 +4,7 @@
 mod actions;
 mod download;
 mod llm;
+mod crashes;
 mod netdiag;
 mod pill;
 mod speech;
@@ -1131,39 +1132,34 @@ impl eframe::App for App {
     }
 }
 impl App {
-    /// Keeps the floating button's window in step with the settings. When it is on screen is decided by `pill::watch`.
+    /// Keeps the floating button in step with the settings. When it is on screen is decided by its own thread.
     fn pill_update(&mut self, ctx: &Context) {
         use std::sync::atomic::Ordering::Relaxed;
         let want = self.persist && self.prefs.button && self.prefs.first_run_done && !self.quitting;
         if want {
             let sh = self.pill.clone();
-            let busy = self.thinking.is_some() || self.busy > 0;
-            let changed = sh.busy.swap(busy, Relaxed) != busy || sh.dark.swap(self.pal.dark, Relaxed) != self.pal.dark;
-            if changed {
-                ctx.request_repaint_of(ViewportId::from_hash_of("pcpilot_button")); // a resting button repaints only when told
-            }
+            sh.busy.store(self.thinking.is_some() || self.busy > 0, Relaxed);
+            sh.dark.store(self.pal.dark, Relaxed);
             sh.still.store(!ui::motion_ok(), Relaxed);
             if !self.pill_on {
-                *sh.start.lock().unwrap() = pill::start_pos(ctx, self.prefs.button_pos);
-                sh.reset();
+                *sh.start.lock().unwrap() = pill::start_pos(ctx.pixels_per_point(), self.prefs.button_pos);
                 self.pill_on = true;
-                pill::watch(ctx, &sh);
             }
-            sh.enabled.store(true, Relaxed);
-            pill::show(ctx, &sh);
+            pill::open(&sh);
         } else {
             self.close_pill();
         }
     }
 
-    /// Stops showing the button (egui closes its window) and remembers where the user left it.
+    /// Stops showing the button and remembers where the user left it.
     fn close_pill(&mut self) {
         if !self.pill_on {
             return;
         }
         self.pill_on = false;
-        self.pill.enabled.store(false, std::sync::atomic::Ordering::Relaxed);
-        let at = self.pill.pos.lock().unwrap().map(|p| [p.x, p.y]);
+        self.pill.open.store(false, std::sync::atomic::Ordering::SeqCst);
+        let k = self.ctx.pixels_per_point().max(0.5);
+        let at = self.pill.pos.lock().unwrap().map(|p| [p[0] as f32 / k, p[1] as f32 / k]);
         if at.is_some() && at != self.prefs.button_pos {
             self.prefs.button_pos = at;
             self.save_prefs();

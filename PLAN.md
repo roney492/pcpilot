@@ -1,6 +1,6 @@
 # pcpilot v1 plan
 
-Siri-like local assistant for Windows. One .exe, no wizard. Opens to previous conversations. Offers a model download if none is on disk. The user types "shut down at 4am" or "open Spotify"; a small local LLM turns it into a whitelisted JSON action; the app runs it (after a confirm card by default). Local only, no telemetry.
+A copilot for Windows that works locally. One .exe, no wizard. Opens to previous conversations. Offers a model download if none is on disk. The user types "shut down at 4am" or "open Spotify"; a small local LLM turns it into a whitelisted JSON action; the app runs it (after a confirm card by default). Local only, no telemetry.
 
 Decided (do not re-litigate): Rust + egui/eframe; llama.cpp embedded via `llama-cpp-2` (no Ollama); GBNF grammar forces valid action JSON; one small Q4 GGUF downloaded once from Hugging Face; CPU-first; JSON files for persistence; Windows first; no vision/screen reading in v1.
 

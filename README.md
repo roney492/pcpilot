@@ -5,6 +5,8 @@
 ### Tell your PC what to do, in plain words.
 **A tiny AI that lives on your computer. No cloud, no account, no setup wizard.**
 
+Ask it why your internet is slow, why an app crashed or why your PC restarted by itself, or tell it to open an app, change the volume or schedule a shutdown.
+
 <p>
   <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
   <a href="https://github.com/roney492/pcpilot/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/roney492/pcpilot/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0E1729"></a>
@@ -61,6 +63,9 @@
 | `why is my internet slow?` | checks your connection and says where the slowness is: Wi-Fi signal, the router, or your provider |
 | `why won't my wifi connect?` | tells you whether Wi-Fi is off, not joined, or joined without an address |
 | `which apps are hogging my bandwidth?` | lists the apps with internet connections, busiest first (an estimate: Windows gives no exact per-app speed) |
+| `why did Chrome crash?` | reads Windows' own crash records and says when it crashed, how often, in which file, and what that usually means |
+| `why did my PC restart by itself?` | finds unexpected shutdowns and blue screens in the last 30 days, with the stop code in plain words, and whether the disk or hardware logged errors |
+| `what crashed on my PC?` | lists the apps that crashed or froze recently, newest first |
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
@@ -104,7 +109,7 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Safe by design
 
-- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, and your internet and Wi-Fi). Nothing else exists. There is no way to ask it to delete, install or send anything.
+- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, your internet and Wi-Fi, and Windows' crash history). Nothing else exists. There is no way to ask it to delete, install or send anything.
 - **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
 - **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
@@ -122,7 +127,7 @@ You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit
 
 PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
 
-A small **floating button** (the PC Pilot mark in a rounded card) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like, and turn it off with the **Floating button** switch in Settings or the tray menu. It never takes the keyboard focus from the app you are typing in.
+A small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), and turn it off with the **Floating button** switch in Settings or the tray menu. It never takes the keyboard focus from the app you are typing in.
 
 Every launch starts a **new chat**; earlier chats stay in the sidebar, and the bin that appears on a row deletes one. Answers are written out as they arrive, and soft light drifts slowly behind the chat and the sidebar. All of the motion pauses when the window is not in front, and stops completely if you turn off animations in Windows (Settings, Accessibility, Visual effects).
 

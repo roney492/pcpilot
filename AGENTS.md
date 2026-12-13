@@ -3,7 +3,7 @@
 PC Pilot is a one-exe Windows assistant (Rust, eframe/egui, llama.cpp with a 1.5B Qwen2.5 GGUF model). The user types a sentence; a grammar-constrained model turns it into ONE whitelisted JSON action; the app shows a confirm card and only then acts.
 Write "PC Pilot" in anything the user reads. The exe, repo and data folder are lower-case `pcpilot`. Author Roney Dsilva, Apache-2.0.
 
-Code is in `src/`: `main.rs` (command line and window), `llm.rs` (prompt, model, guards), `actions.rs` (whitelist, prefs, planning, the only code that acts), `text.rs`, `ui.rs`, `tray.rs`, `pill.rs` (the floating button), `netdiag.rs` (network questions), `download.rs`.
+Code is in `src/`: `main.rs` (command line and window), `llm.rs` (prompt, model, guards), `actions.rs` (whitelist, prefs, planning, the only code that acts), `text.rs`, `ui.rs`, `tray.rs`, `pill.rs` (the floating button), `netdiag.rs` (network questions), `crashes.rs` (crash history from the event logs), `download.rs`.
 
 ## Hard rules
 
