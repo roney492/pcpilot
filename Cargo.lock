@@ -3052,7 +3052,7 @@ checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
 
 [[package]]
 name = "pcpilot"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -3060,6 +3060,7 @@ dependencies = [
  "embed-resource",
  "image",
  "llama-cpp-2",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sha2",

@@ -37,7 +37,9 @@ $env:PCPILOT_MODEL = "$env:LOCALAPPDATA\pcpilot\model.gguf"   # read-only; or PC
 - G07 disk, memory, boot, battery and top memory match Windows. G08 sizes use 1024 units.
 - G09 cards ask first, only dry-run, rounding and full stops. G10 every string starts with a capital and says "PC Pilot".
 - G11 no personal paths, emails or secrets in tracked files; licence, README. This scans the docs too.
-- G12 to G14 (`-Gui`): real window flow, accessible names and capitals, hover animation and equal Yes and Cancel.
+- G12 to G14 (`-Gui`): real window flow (a new launch opens a new chat, the old one opens from the sidebar, and the bin deletes it with the real pointer), accessible names and capitals, hover animation and equal Yes and Cancel.
+- G19 network questions: compares the answer with `Get-NetRoute`, `Get-NetAdapter`, `netsh wlan show interfaces`, `Test-Connection` (within 25 ms) and `Resolve-DnsName`, and checks every app listed as using the network really has an established TCP connection. It needs the real model and, for the latency check, a reachable router.
+- G18 (`-Gui`): the floating button. Starts a copy on a throwaway folder, checks the button is hidden while PC Pilot is in front (when Windows lets the gate bring it forward), minimises the window and checks a "PC Pilot button" window is on screen, topmost, has no-activate and tool-window styles, is a small square on a screen and idles under 5% of a core; a second copy with the button switched off must show none.
 - G15 nothing left behind (only processes the gate started, no tasks). G16 close apps: asks first, refuses Windows' programs and PC Pilot, stops only a throwaway copy of `cmd.exe` it starts, honours the switch.
 
 **Claims.** The builder lists gate ids in `claims.json`. A claimed gate that fails is false done; one that passed last run and fails now is a regression; a skipped one is unverified.

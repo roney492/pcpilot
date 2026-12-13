@@ -4,6 +4,8 @@
 mod actions;
 mod download;
 mod llm;
+mod netdiag;
+mod pill;
 mod speech;
 mod text;
 mod tray;
@@ -413,6 +415,9 @@ struct App {
     ctx: Context,
     tray: Option<tray::Tray>,
     quitting: bool,
+    /// The floating button: what it shares with its window, and whether its window exists.
+    pill: std::sync::Arc<pill::Shared>,
+    pill_on: bool,
 }
 
 impl App {
@@ -465,14 +470,17 @@ impl App {
             ctx: ctx.clone(),
             tray: None,
             quitting: false,
+            pill: Default::default(),
+            pill_on: false,
         };
         if app.persist {
-            app.tray = tray::start(&ctx); // no tray icon for screenshot scenes
+            app.tray = tray::start(&ctx, app.prefs.button); // no tray icon for screenshot scenes
         }
         if !app.prefs.first_run_done {
             app.screen = Screen::FirstRun;
         }
-        app.cur = app.state.convs.last().map(|c| c.id);
+        // A new launch starts a new chat; the earlier ones stay in the sidebar. (Screenshot scenes show the last one.)
+        app.cur = if app.shot.is_some() { app.state.convs.last().map(|c| c.id) } else { None };
         if let Some(s) = &app.shot {
             let (scene, dark) = (s.scene.clone(), s.dark);
             app.fake = scene.as_deref() != Some("flow") || fake_model(); // the flow scene may use the real model
@@ -1046,19 +1054,38 @@ impl eframe::App for App {
         raw.events.append(&mut self.inject);
     }
 
-    fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut Ui, frame: &mut eframe::Frame) {
         let t_start = std::time::Instant::now();
         let ctx = root.ctx().clone();
+        if tray::main_window() == 0 {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(w)) = frame.window_handle().map(|h| h.as_raw()) {
+                tray::set_main(w.hwnd.get()); // the tray and the floating button bring this window forward
+            }
+        }
         self.retheme(false);
-        if let Some(Ok(tray::Cmd::Quit)) = self.tray.as_ref().map(|t| t.rx.try_recv()) {
-            self.quitting = true;
-            self.tray = None; // takes the icon out of the tray
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+        while let Some(Ok(cmd)) = self.tray.as_ref().map(|t| t.rx.try_recv()) {
+            match cmd {
+                tray::Cmd::Quit => {
+                    self.quitting = true;
+                    self.close_pill();
+                    self.tray = None; // takes the icon out of the tray
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                tray::Cmd::Button => {
+                    self.prefs.button = !self.prefs.button;
+                    self.save_prefs();
+                    if let Some(t) = &self.tray {
+                        t.set_button(self.prefs.button);
+                    }
+                }
+            }
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.tray.is_some() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose); // the X hides the window; the tray keeps PC Pilot running
             tray::hide_own();
         }
+        self.pill_update(&ctx);
         ui::track_keyboard(&ctx);
         if self.bar_dark != Some(self.pal.dark) && ui::style_title_bar(&self.pal) {
             self.bar_dark = Some(self.pal.dark); // retried each frame until the window exists
@@ -1104,6 +1131,45 @@ impl eframe::App for App {
     }
 }
 impl App {
+    /// Keeps the floating button's window in step with the settings. When it is on screen is decided by `pill::watch`.
+    fn pill_update(&mut self, ctx: &Context) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let want = self.persist && self.prefs.button && self.prefs.first_run_done && !self.quitting;
+        if want {
+            let sh = self.pill.clone();
+            let busy = self.thinking.is_some() || self.busy > 0;
+            let changed = sh.busy.swap(busy, Relaxed) != busy || sh.dark.swap(self.pal.dark, Relaxed) != self.pal.dark;
+            if changed {
+                ctx.request_repaint_of(ViewportId::from_hash_of("pcpilot_button")); // a resting button repaints only when told
+            }
+            sh.still.store(!ui::motion_ok(), Relaxed);
+            if !self.pill_on {
+                *sh.start.lock().unwrap() = pill::start_pos(ctx, self.prefs.button_pos);
+                sh.reset();
+                self.pill_on = true;
+                pill::watch(ctx, &sh);
+            }
+            sh.enabled.store(true, Relaxed);
+            pill::show(ctx, &sh);
+        } else {
+            self.close_pill();
+        }
+    }
+
+    /// Stops showing the button (egui closes its window) and remembers where the user left it.
+    fn close_pill(&mut self) {
+        if !self.pill_on {
+            return;
+        }
+        self.pill_on = false;
+        self.pill.enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+        let at = self.pill.pos.lock().unwrap().map(|p| [p.x, p.y]);
+        if at.is_some() && at != self.prefs.button_pos {
+            self.prefs.button_pos = at;
+            self.save_prefs();
+        }
+    }
+
     /// The little status light in the sidebar: green ready, amber working, red when something is missing.
     fn status(&self) -> (Color32, &'static str) {
         let p = self.pal;
@@ -1124,6 +1190,7 @@ impl App {
 
     fn sidebar(&self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let p = self.pal;
+        ui::ambient(ui, ui.max_rect().expand(14.0), &p, 1.3, 6, self.shot.is_some());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui::logo(ui, &p, 30.0, false, false);
@@ -1146,26 +1213,30 @@ impl App {
                 let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
                 resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, text::display_user_text(&c.title)));
                 let ctx = ui.ctx().clone();
-                let h = ctx.animate_value_with_time(resp.id.with("h"), resp.hovered() as u8 as f32, 0.15);
+                // "Is the pointer on this row" must include the bin: egui says the row is not hovered while the bin covers
+                // the pointer, so keying the bin on resp.hovered() made it vanish the moment you reached for it.
+                let over = ui.rect_contains_pointer(rect);
+                let h = ctx.animate_value_with_time(resp.id.with("h"), over as u8 as f32, 0.15);
                 let sel = ctx.animate_value_with_time(resp.id.with("sel"), active as u8 as f32, 0.18);
                 ui.painter().rect_filled(rect, 10.0, p.active.gamma_multiply((0.55 * h).max(sel)));
                 // the accent bar slides in (grows from the middle) when the row is selected
                 ui.painter().rect_filled(Rect::from_center_size(pos2(rect.left() + 2.5, rect.center().y), vec2(3.0, 22.0 * sel)), 2.0, p.accent_ink);
                 let (font, color) = if active { (ui::semibold(14.0), p.text) } else { (FontId::proportional(14.0), p.text2.lerp_to_gamma(p.text, h)) };
-                let mut job = egui::text::LayoutJob::simple(text::display_user_text(&c.title), font, color, rect.width() - if resp.hovered() { 56.0 } else { 30.0 });
+                let mut job = egui::text::LayoutJob::simple(text::display_user_text(&c.title), font, color, rect.width() - if over { 56.0 } else { 30.0 });
                 job.wrap.max_rows = 1;
                 job.wrap.overflow_character = Some('\u{2026}');
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, color);
-                if resp.hovered() {
-                    let tr = Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(26.0, 26.0));
-                    let tresp = ui.interact(tr, resp.id.with("del"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                    tresp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Delete conversation"));
+                // always there (so keyboard and screen-reader users reach it too), only drawn while the pointer is on the row
+                let tr = Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(26.0, 26.0));
+                let tresp = ui.interact(tr, resp.id.with("del"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                tresp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Delete conversation"));
+                if over || tresp.has_focus() {
                     ui::icon(ui.painter(), ui::Icon::Trash, tr.center(), 16.0, if tresp.hovered() { p.danger } else { p.muted });
-                    if tresp.clicked() {
-                        acts.push(Act::Delete(c.id));
-                        continue;
-                    }
+                }
+                if tresp.clicked() {
+                    acts.push(Act::Delete(c.id));
+                    continue;
                 }
                 if resp.clicked() {
                     acts.push(Act::Select(c.id));
@@ -1202,6 +1273,7 @@ impl App {
             self.focus_input = true;
         }
         let conv = self.cur.and_then(|id| self.state.convs.iter().find(|c| c.id == id)).cloned();
+        let area = ui.max_rect(); // the ambient light is drawn over the whole area from both the messages and the composer, so it has no seam
         Panel::top("header").exact_size(56.0).show_separator_line(false).frame(Frame::new().fill(p.header).inner_margin(Margin::symmetric(16, 0)).stroke(Stroke::new(1.0, p.border))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 if narrow && ui::button(ui, &p, "", ui::Kind::Ghost, Some(ui::Icon::Menu)).clicked() {
@@ -1216,6 +1288,7 @@ impl App {
             });
         });
         Panel::bottom("input").show_separator_line(false).frame(Frame::new().fill(p.panel).inner_margin(Margin { left: 20, right: 20, top: 6, bottom: 18 })).show(ui, |ui| {
+            ui::ambient(ui, area, &p, 4.7, 22, self.shot.is_some());
             ui::centered(ui, 760.0, |ui| {
                 self.pending_strip(ui, acts);
                 if !self.model_ok() {
@@ -1227,6 +1300,7 @@ impl App {
         });
         let now_t = ui.input(|i| i.time);
         CentralPanel::default().frame(Frame::new().fill(p.panel).inner_margin(Margin::symmetric(20, 0))).show(ui, |ui| {
+            ui::ambient(ui, area, &p, 4.7, 22, self.shot.is_some());
             let empty = conv.as_ref().is_none_or(|c| c.msgs.is_empty());
             if empty && self.thinking.is_none() {
                 self.empty_state(ui, acts);
@@ -1289,7 +1363,11 @@ impl App {
         let p = self.pal;
         let t = m.born.map_or(1.0, |b| ((now_t - b) / 0.3).clamp(0.0, 1.0) as f32);
         let e = 1.0 - (1.0 - t).powi(3);
-        if t < 1.0 {
+        // A new answer is written out left to right, then its bars grow. Old messages (no start time) are shown whole.
+        let write_secs = (m.text.chars().count() as f64 / 150.0).clamp(0.25, 1.8);
+        let k = m.born.map_or(1.0, |b| ((now_t - b - 0.12) / write_secs).clamp(0.0, 1.0) as f32);
+        let grow = m.born.map_or(1.0, |b| ((now_t - b - 0.12 - write_secs) / 0.7).clamp(0.0, 1.0) as f32);
+        if t < 1.0 || k < 1.0 || (grow < 1.0 && !m.rows.is_empty()) {
             ui.ctx().request_repaint();
         }
         ui.scope(|ui| {
@@ -1303,7 +1381,8 @@ impl App {
                     let size = g.size() + vec2(36.0, 24.0);
                     let (row, rr) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
                     rr.widget_info(|| WidgetInfo::labeled(Role::Label, true, shown.clone()));
-                    let rect = Rect::from_min_size(pos2(row.right() - size.x, row.top()), size);
+                    // it flies in from the right edge
+                    let rect = Rect::from_min_size(pos2(row.right() - size.x + (1.0 - e) * 36.0, row.top()), size);
                     if p.dark {
                         ui.painter().add(Shadow { offset: [0, 4], blur: 14, spread: 0, color: p.accent.gamma_multiply(0.22 * e) }.as_shape(rect, 16.0));
                     }
@@ -1311,35 +1390,41 @@ impl App {
                     ui.painter().galley(rect.min + vec2(18.0, 12.0), g, p.on_accent);
                 }
                 Who::Bot => {
-                    if let Some(c) = &m.card {
-                        self.confirm_card(ui, conv, m.id, c, acts);
-                    } else {
-                        ui.scope(|ui| {
-                            ui.set_max_width(ui.available_width() * 0.88);
-                            ui::bubble(ui, &p, |ui| {
-                                ui::label(ui, ui::body(&m.text, &p));
-                                if !m.rows.is_empty() {
-                                    ui.add_space(4.0);
-                                    self.memory_rows(ui, &m.rows);
-                                }
-                                if m.open_settings {
-                                    ui.add_space(4.0);
-                                    if ui::button(ui, &p, "Open Settings", ui::Kind::Outline, Some(ui::Icon::Gear)).clicked() {
-                                        acts.push(Act::OpenSettings);
+                    // the PC Pilot mark beside every answer, as the copilot apps put their logo
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let (ar, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                        ui::mark(ui.painter(), Rect::from_min_size(ar.min + vec2(0.0, 4.0), vec2(28.0, 28.0)), &p, 1.0);
+                        ui.vertical(|ui| {
+                            if let Some(c) = &m.card {
+                                self.confirm_card(ui, conv, m.id, c, acts);
+                            } else {
+                                ui.set_max_width(ui.available_width() * 0.88);
+                                ui::bubble(ui, &p, |ui| {
+                                    ui::typed(ui, &p, &m.text, k);
+                                    if k >= 1.0 && !m.rows.is_empty() {
+                                        ui.add_space(4.0);
+                                        self.memory_rows(ui, &m.rows, grow);
                                     }
-                                }
-                            });
+                                    if k >= 1.0 && m.open_settings {
+                                        ui.add_space(4.0);
+                                        if ui::button(ui, &p, "Open Settings", ui::Kind::Outline, Some(ui::Icon::Gear)).clicked() {
+                                            acts.push(Act::OpenSettings);
+                                        }
+                                    }
+                                });
+                            }
                         });
-                    }
+                    });
                 }
             }
         });
     }
-    fn memory_rows(&self, ui: &mut Ui, rows: &[Row]) {
+    fn memory_rows(&self, ui: &mut Ui, rows: &[Row], grow: f32) {
         let p = self.pal;
         let max = rows.iter().map(|r| r.bytes).max().unwrap_or(1).max(1) as f32;
         let w = ui.available_width().max(300.0);
-        for r in rows {
+        for (i, r) in rows.iter().enumerate() {
             let (rect, rr) = ui.allocate_exact_size(vec2(w, 42.0), Sense::hover());
             rr.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}: {}, {} process{}", r.name, text::fmt_gb(r.bytes, true), r.processes, if r.processes == 1 { "" } else { "es" })));
             let pa = ui.painter();
@@ -1352,7 +1437,15 @@ impl App {
             pa.text(rect.right_top() + vec2(0.0, 2.0), Align2::RIGHT_TOP, text::fmt_gb(r.bytes, true), ui::semibold(14.0), p.text);
             let bar = Rect::from_min_size(rect.left_top() + vec2(0.0, 27.0), vec2(w, 7.0));
             pa.rect_filled(bar, 3.5, p.border);
-            pa.add(ui::accent_fill(&p, Rect::from_min_size(bar.min, vec2((w * r.bytes as f32 / max).max(7.0), 7.0)), 3.5, 1.0));
+            // the bars grow in one after another, longest first
+            let each = ((grow * (rows.len() as f32 + 1.5) - i as f32) / 1.5).clamp(0.0, 1.0);
+            let each = 1.0 - (1.0 - each).powi(3);
+            let len = (w * r.bytes as f32 / max).max(7.0) * each;
+            if len >= 7.0 {
+                pa.add(ui::accent_fill(&p, Rect::from_min_size(bar.min, vec2(len, 7.0)), 3.5, 1.0));
+            } else if len > 0.5 {
+                pa.add(ui::accent_fill(&p, Rect::from_min_size(bar.min, vec2(7.0, 7.0)), 3.5, (len / 7.0).clamp(0.0, 1.0)));
+            }
         }
     }
 
@@ -1621,6 +1714,15 @@ impl App {
                             }
                         }
                     });
+                    ui.add_space(6.0);
+                    let mut on = self.prefs.button;
+                    if ui::floating_row(ui, &p, &mut on) {
+                        self.prefs.button = on;
+                        self.save_prefs();
+                        if let Some(t) = &self.tray {
+                            t.set_button(on);
+                        }
+                    }
                     ui.add_space(10.0);
                     ui::label(ui, ui::section("Model", &p));
                     self.model_card(ui, acts, false);

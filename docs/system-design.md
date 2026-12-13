@@ -72,6 +72,8 @@ flowchart TD
 | [`src/actions.rs`](../src/actions.rs) | `Action`, `Prefs`, the grammar, `plan`, `execute`, scheduling, saved `State`, the Windows calls |
 | [`src/download.rs`](../src/download.rs) | The one-time, resumable, checksummed model download |
 | [`src/tray.rs`](../src/tray.rs) | Tray icon, hide to tray, one running copy per data folder |
+| [`src/pill.rs`](../src/pill.rs) | The floating button window |
+| [`src/netdiag.rs`](../src/netdiag.rs) | Network questions: why the internet is slow or down, why Wi-Fi will not connect, which apps use the network |
 | [`src/text.rs`](../src/text.rs) | How every user-visible string is shaped: times, durations, sizes |
 | [`src/ui.rs`](../src/ui.rs) | Palettes, custom widgets, the tool rows used by first run and Settings |
 

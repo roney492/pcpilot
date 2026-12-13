@@ -365,6 +365,133 @@ Gate 'G17' 'Voice text path: what a speech recogniser writes still gives the rig
   if ($bad) { Fail ($bad -join ' | ') } else { Pass "$($cases.Count) transcripts tidied and parsed; nothing ran without confirmation" }
 }
 
+Gate 'G18' 'Floating button: appears when the window is not in front, never takes focus, is off when switched off, and is cheap once settled' {
+  if (-not ('GP' -as [type])) {
+    Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class GP {
+  delegate bool Cb(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Cb cb, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  /// "title|handle|exstyle|width|height|left|top|visible" for each titled window of the process
+  public static List<string> Windows(uint pid) {
+    var l = new List<string>();
+    EnumWindows((h, p) => { uint q; GetWindowThreadProcessId(h, out q); if (q == pid) { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.Length > 0) { RECT r; GetWindowRect(h, out r);
+      l.Add(s + "|" + h.ToInt64() + "|" + GetWindowLong(h, -20) + "|" + (r.R - r.L) + "|" + (r.B - r.T) + "|" + r.L + "|" + r.T + "|" + IsWindowVisible(h)); } } return true; }, IntPtr.Zero);
+    return l;
+  }
+  public static string Screen() { return GetSystemMetrics(76) + "," + GetSystemMetrics(77) + "," + GetSystemMetrics(78) + "," + GetSystemMetrics(79); }
+}
+'@
+  }
+  $bad = @(); $ev = @(); $procs = @()
+  $tools = @{}; foreach ($t in 'power', 'launch_app', 'close_app', 'open_url', 'volume', 'schedule', 'system_info') { $tools[$t] = @{ enabled = $true; confirm = 'ask' } }
+  $env:PCPILOT_FAKE_MODEL = '1'
+  try {
+    foreach ($case in 'on', 'off') {
+      $dir = Join-Path $Scratch "button_$case"; New-Item -ItemType Directory $dir -Force | Out-Null
+      $pref = @{ schema = 1; first_run_done = $true; model_path = $null; tools = $tools; theme = 'dark' }; if ($case -eq 'off') { $pref.button = $false }
+      [IO.File]::WriteAllText((Join-Path $dir 'prefs.json'), ($pref | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+      $env:PCPILOT_DATA_DIR = $dir
+      $proc = Start-Process $Exe -PassThru; $procs += $proc
+      $main = $null
+      for ($i = 0; $i -lt 60 -and -not $main; $i++) { Start-Sleep -Milliseconds 500; $main = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot|*' } | Select-Object -First 1 }
+      if (-not $main) { $bad += "[$case] no main window"; continue }
+      Start-Sleep -Seconds 2
+      $mh = [IntPtr][int64]($main.Split('|')[1])
+      if ($case -eq 'on') {
+        # with PC Pilot in front the button must be hidden (checked only when Windows lets this script bring the window forward)
+        [GP]::ShowWindow($mh, 9) | Out-Null; [GP]::SetForegroundWindow($mh) | Out-Null; Start-Sleep -Seconds 2
+        if ([GP]::GetForegroundWindow() -eq $mh) {
+          $front = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*|True' } | Select-Object -First 1
+          if ($front) { $bad += 'the button is on screen while the PC Pilot window is in front' } else { $ev += 'hidden while PC Pilot is in front' }
+        } else { $ev += 'in-front case not checked (Windows would not give this script the foreground)' }
+      }
+      [GP]::ShowWindow($mh, 6) | Out-Null   # minimise our own test window: it is not in front now
+      Start-Sleep -Seconds 3
+      $btn = [GP]::Windows($proc.Id) | Where-Object { $_ -like 'PC Pilot button|*' } | Select-Object -First 1
+      if ($case -eq 'off') {
+        if ($btn) { $bad += 'the button window exists although it is switched off in the settings' } else { $ev += 'switched off: no button window' }
+      } else {
+        if (-not $btn) { $bad += 'no button window while the main window is minimised'; continue }
+        if ($btn -notlike '*|True') { $bad += 'the button is not on screen while the main window is minimised'; continue }
+        $f = $btn.Split('|'); $ex = [int64]$f[2]; $w = [int]$f[3]; $h = [int]$f[4]
+        if (-not ($ex -band 0x8)) { $bad += 'the button is not always on top' }
+        if (-not ($ex -band 0x08000000)) { $bad += 'the button can take the keyboard focus (no WS_EX_NOACTIVATE)' }
+        if (-not ($ex -band 0x80)) { $bad += 'the button shows in Alt+Tab (no WS_EX_TOOLWINDOW)' }
+        if ($w -lt 40 -or $w -gt 160 -or [math]::Abs($w - $h) -gt 2) { $bad += "the button is ${w}x${h} px, want a small square" }
+        $sc = [GP]::Screen().Split(','); $l = [int]$f[5]; $t = [int]$f[6]
+        if ($l -lt [int]$sc[0] -or $t -lt [int]$sc[1] -or $l + $w -gt [int]$sc[0] + [int]$sc[2] -or $t + $h -gt [int]$sc[1] + [int]$sc[3]) { $bad += 'the button is not on a screen' }
+        Start-Sleep -Seconds 9   # it animates for a few seconds when it appears, then stands still
+        $proc.Refresh(); $c0 = $proc.TotalProcessorTime.TotalSeconds; $t0 = Get-Date
+        Start-Sleep -Seconds 6
+        $proc.Refresh(); $pct = ($proc.TotalProcessorTime.TotalSeconds - $c0) / ((Get-Date) - $t0).TotalSeconds * 100
+        if ($pct -gt 3) { $bad += ('a resting button uses {0:N1}% of a core, want under 3%' -f $pct) }
+        $ev += ('button shown, always on top, no focus, {0}x{1} px, resting {2:N1}% of a core' -f $w, $h, $pct)
+      }
+      if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+    }
+  }
+  finally {
+    foreach ($q in $procs) { if (-not $q.HasExited) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue } }
+    $env:PCPILOT_DATA_DIR = $Scratch; $env:PCPILOT_FAKE_MODEL = $null
+  }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
+} 'gui'
+
+Gate 'G19' 'Network questions match Windows: adapter, gateway, Wi-Fi name and signal, router latency, name lookup, and the apps that hold connections' {
+  $bad = @(); $ev = @()
+  $n = Invoke-Pilot @('--run', 'check my internet connection', '--json'); $x = $n.J.data
+  if (-not $x -or $null -eq $x.connected) { return (Fail "no network data: $($n.Out)") }
+  $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { (Get-NetAdapter -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue).Status -eq 'Up' } | Sort-Object { $_.RouteMetric + (Get-NetIPInterface -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).InterfaceMetric } | Select-Object -First 1
+  if (-not $route) {
+    if ($x.connected) { $bad += 'the app says connected, Windows has no default route' } else { $ev += "offline: '$($x.verdict)'" }
+  } else {
+    if (-not $x.connected) { $bad += "the app says not connected ($($x.verdict)), Windows has a default route" }
+    else {
+      $ups = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { $_.NextHop })
+      if ($ups -notcontains "$($x.gateway)") { $bad += "gateway $($x.gateway) is not one of Windows' default gateways ($($ups -join ', '))" }
+      $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and ($_.Name -eq $x.adapter) }
+      if (-not $ad) { $bad += "adapter '$($x.adapter)' is not an up adapter in Windows" } else { $ev += "adapter and gateway ok" }
+      if ($x.type -eq 'wifi') {
+        $w = (netsh wlan show interfaces) -join "`n"
+        $ssid = if ($w -match '(?m)^\s*SSID\s*:\s*(.+?)\s*$') { $Matches[1] } else { $null }
+        $sig = if ($w -match '(?m)^\s*Signal\s*:\s*(\d+)%') { [int]$Matches[1] } else { $null }
+        if ($ssid -and $x.ssid -ne $ssid) { $bad += "Wi-Fi name '$($x.ssid)' vs Windows '$ssid'" }
+        if ($null -ne $sig -and [math]::Abs([int]$x.signal_percent - $sig) -gt 15) { $bad += "signal $($x.signal_percent)% vs Windows $sig%" }
+        $ev += "Wi-Fi '$ssid' $sig% ok"
+      }
+      if ($x.router_ms) {
+        $p = @(Test-Connection -ComputerName "$($x.gateway)" -Count 4 -ErrorAction SilentlyContinue)
+        if ($p.Count -gt 0) {
+          $avg = ($p | ForEach-Object { if ($null -ne $_.ResponseTime) { $_.ResponseTime } else { $_.Latency } } | Measure-Object -Average).Average
+          if ([math]::Abs([double]$x.router_ms - $avg) -gt 25) { $bad += "router latency $($x.router_ms) ms vs Windows $([int]$avg) ms" } else { $ev += "router $([int]$x.router_ms) ms vs $([int]$avg) ms" }
+        }
+      }
+      $dnsWin = [bool](Resolve-DnsName www.microsoft.com -Type A -ErrorAction SilentlyContinue)
+      if ([bool]$x.dns_ok -ne $dnsWin) { $bad += "name lookup: app $($x.dns_ok), Windows $dnsWin" } else { $ev += 'name lookup ok' }
+    }
+  }
+  $t = Invoke-Pilot @('--run', 'which apps are using my bandwidth', '--json'); $top = @($t.J.data.top); $answer = "$($t.J.answer)"
+  if ($null -eq $t.J.data) { $bad += "no top_network data: $($t.Out)" }
+  else {
+    $owners = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName.ToLower() } | Where-Object { $_ })
+    foreach ($row in $top) { if ($owners -notcontains "$($row.process)".ToLower()) { $bad += "'$($row.process)' has no established connection in Windows" } }
+    if ($answer -notmatch 'estimate|quiet|No app') { $bad += 'the bandwidth answer does not say it is an estimate' }
+    $ev += "$($top.Count) connected apps listed, all real"
+  }
+  if ($bad) { Fail ($bad -join ' | ') } else { Pass ($ev -join '; ') }
+}
+
 # ---------- run ----------
 $started = Get-Date; $results = @()
 foreach ($g in $Gates) {

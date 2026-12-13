@@ -92,6 +92,10 @@ pub enum What {
     Battery,
     BootTime,
     TopMemory,
+    /// Why the internet is slow or down, or why Wi-Fi will not connect.
+    Network,
+    /// Which apps are using the network.
+    TopNetwork,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -193,6 +197,16 @@ pub struct Prefs {
     pub tools: Tools,
     #[serde(default)]
     pub theme: ThemePref,
+    /// Added in 0.3.0: the small floating button over other windows. On for older files too.
+    #[serde(default = "yes")]
+    pub button: bool,
+    /// Where the user left the floating button (screen points); none until it has been moved.
+    #[serde(default)]
+    pub button_pos: Option<[f32; 2]>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Prefs {
@@ -204,6 +218,8 @@ impl Default for Prefs {
             model_path: None,
             tools: Tools { power: on, launch_app: on, open_url: on, volume: on, schedule: on, system_info: info_default(), close_app: close_default() },
             theme: ThemePref::System,
+            button: true,
+            button_pos: None,
         }
     }
 }
@@ -287,7 +303,7 @@ const G_URL: &str = r#"url ::= "{\"action\":\"open_url\",\"url\":\"https://" [a-
 const G_VOLUME: &str = r#"volume ::= "{\"action\":\"set_volume\",\"level\":" level when "}"
 level ::= "100" | [1-9]?[0-9]
 "#;
-const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))?) "}"
+const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))? | "network\"" | "top_network\"" (",\"count\":" ("10" | [1-9]))?) "}"
 "#;
 const G_WHEN_ON: &str = r#"when ::= ("," "\"at\":\"" hh ":" mm "\"" | "," "\"in_minutes\":" int)?
 hh ::= [01][0-9] | "2" [0-3]
@@ -418,6 +434,7 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
             What::Memory | What::TopMemory => "Check the memory?".into(),
             What::Battery => "Check the battery?".into(),
             What::BootTime => "Check when this PC started?".into(),
+            What::Network | What::TopNetwork => "Check the network?".into(),
         },
         Action::Cancel | Action::Nothing { .. } => String::new(),
     };
@@ -912,6 +929,10 @@ pub struct Running {
 }
 
 /// (process id, lower-case name without ".exe") for every process we can list.
+pub fn running_programs() -> Vec<(u32, String)> {
+    processes()
+}
+
 fn processes() -> Vec<(u32, String)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
@@ -1173,6 +1194,14 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>) -> Result<(S
             }
             let iso = (t - Duration::seconds(up)).format("%Y-%m-%dT%H:%M:%S%:z").to_string();
             Ok((text, json!({"boot_time": iso, "uptime_seconds": up, "fast_startup": fast_startup_on()}), none()))
+        }
+        What::Network => {
+            let (text, data) = crate::netdiag::diagnose();
+            Ok((text, data, none()))
+        }
+        What::TopNetwork => {
+            let (text, data) = crate::netdiag::top_apps(count);
+            Ok((text, data, none()))
         }
         What::TopMemory => {
             let m = memory()?;
@@ -1623,5 +1652,21 @@ mod tests {
         assert!(p.tools.close_app.enabled && p.tools.close_app.confirm == Confirm::Ask);
         let a: Action = serde_json::from_str(r#"{"action":"close_app","app":"Chrome","in_minutes":5}"#).unwrap();
         assert_eq!(a, Action::CloseApp { app: "Chrome".into(), when: mins(5) });
+    }
+
+    #[test]
+    fn floating_button_settings_load_from_an_older_file() {
+        // a prefs.json from before the floating button existed still loads, with the button on and no remembered place
+        let mut v = serde_json::to_value(Prefs::default()).unwrap();
+        v.as_object_mut().unwrap().remove("button");
+        v.as_object_mut().unwrap().remove("button_pos");
+        let p: Prefs = serde_json::from_value(v).unwrap();
+        assert!(p.button && p.button_pos.is_none());
+        // and a saved place survives a round trip
+        let mut q = Prefs::default();
+        q.button = false;
+        q.button_pos = Some([1200.5, 640.0]);
+        let back: Prefs = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+        assert!(!back.button && back.button_pos == Some([1200.5, 640.0]));
     }
 }

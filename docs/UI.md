@@ -17,6 +17,9 @@ Read this when you change the look, an icon, a string on screen, the window or i
 - Default 980x680, minimum 720x520. Under 760 px wide the sidebar folds behind the Menu button.
 - Buttons: 40 px tall, radius 10, a crisp one-physical-pixel border. Hover (150 ms) lifts 1 px with a glow; press (80 ms) shrinks 3%; a 2 px focus ring appears only after Tab, not after a click. Yes and Cancel must stay the same size (G14).
 - Idle cost matters, because the app lives in the tray: animations repaint only while the window has focus, and the main loop repaints on a timer only while something is pending, thinking or busy. Do not add an always-on repaint.
+- Motion: `ui::ambient` (three soft glows and a few rising specks behind the chat and the sidebar), `ui::typed` (an answer is written out left to right using the line breaks of the finished text, so nothing jumps), the user bubble flying in, the memory bars growing, the accent-gradient thinking dots, and the floating button. They run only while the window is focused and only if Windows animations are on (`ui::motion_ok`); screenshots draw one still frame. Keep any new motion inside those two rules.
+- Sidebar rows: the bin is always registered (so keyboard and screen-reader users reach it) and drawn while the pointer is on the row. Test hover with `ui.rect_contains_pointer(row)`, not `response.hovered()`: egui says a row is not hovered while a button on top of it is, which made the bin vanish as the pointer reached it.
+- The PC Pilot mark appears beside every answer; a new launch opens a new chat (`app.cur = None`), the older ones stay in the sidebar.
 
 ## Brand mark
 

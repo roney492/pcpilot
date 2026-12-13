@@ -13,7 +13,7 @@
 <p>
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2DA8FF?style=flat-square&logo=windows&logoColor=white&labelColor=0E1729">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-FFB020?style=flat-square&logo=rust&logoColor=white&labelColor=0E1729">
-  <img alt="Runs offline" src="https://img.shields.io/badge/runs-100%25%20offline-34D399?style=flat-square&labelColor=0E1729">
+  <img alt="Runs on your PC" src="https://img.shields.io/badge/AI-runs%20on%20your%20PC-34D399?style=flat-square&labelColor=0E1729">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-34D399?style=flat-square&labelColor=0E1729">
   <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=FFB020&labelColor=0E1729"></a>
 </p>
@@ -58,6 +58,9 @@
 | `what's using so much memory?` | lists the programs using the most memory |
 | `when was this PC started?` | tells you when it last booted |
 | `what's my battery level?` | reads the battery |
+| `why is my internet slow?` | checks your connection and says where the slowness is: Wi-Fi signal, the router, or your provider |
+| `why won't my wifi connect?` | tells you whether Wi-Fi is off, not joined, or joined without an address |
+| `which apps are hogging my bandwidth?` | lists the apps with internet connections, busiest first (an estimate: Windows gives no exact per-app speed) |
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
@@ -101,13 +104,13 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Safe by design
 
-- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info. Nothing else exists. There is no way to ask it to delete, install or send anything.
+- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, and your internet and Wi-Fi). Nothing else exists. There is no way to ask it to delete, install or send anything.
 - **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
 - **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
 - **No admin rights, ever.** If Windows shows an admin prompt, it isn't from PC Pilot.
-- **Offline.** The internet is used once, to download the model.
+- **Local.** The AI runs on your PC and what you type never leaves it. The internet is used once, to download the model, and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.
 
 ## Get started
 
@@ -119,7 +122,11 @@ You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit
 
 PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
 
-> Windows may show a "Windows protected your PC" notice because the exe isn't code-signed yet. Choose **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it.
+A small **floating button** (the PC Pilot mark in a rounded card) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like, and turn it off with the **Floating button** switch in Settings or the tray menu. It never takes the keyboard focus from the app you are typing in.
+
+Every launch starts a **new chat**; earlier chats stay in the sidebar, and the bin that appears on a row deletes one. Answers are written out as they arrive, and soft light drifts slowly behind the chat and the sidebar. All of the motion pauses when the window is not in front, and stops completely if you turn off animations in Windows (Settings, Accessibility, Visual effects).
+
+> Windows may show a "Windows protected your PC" notice the first time you run it. Choose **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it.
 
 ## Build from source
 
@@ -165,7 +172,7 @@ Every push and pull request is also built and tested by [GitHub Actions](.github
 
 ## Status
 
-Early preview, tested on Windows 11 only. The exe is not code-signed yet, and it has not been tried on a clean PC.
+Early preview, built and tested on Windows 11.
 
 Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
 

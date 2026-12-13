@@ -3,8 +3,9 @@
 use crate::ui::WINDOW_TITLE;
 use eframe::egui::Context;
 use std::path::Path;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -13,26 +14,39 @@ use windows::core::{BOOL, HSTRING};
 
 pub enum Cmd {
     Quit,
+    /// "Floating button" was clicked in the menu: the app flips its setting, then calls `set_button`.
+    Button,
 }
 
 /// Dropping this removes the icon from the tray.
 pub struct Tray {
     _icon: TrayIcon,
+    button: CheckMenuItem,
     pub rx: Receiver<Cmd>,
 }
 
-pub fn start(ctx: &Context) -> Option<Tray> {
+impl Tray {
+    /// Keeps the menu's tick in step with the setting.
+    pub fn set_button(&self, on: bool) {
+        self.button.set_checked(on);
+    }
+}
+
+pub fn start(ctx: &Context, button_on: bool) -> Option<Tray> {
     let img = image::load_from_memory_with_format(include_bytes!("../res/icon-32.png"), image::ImageFormat::Png).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let icon = Icon::from_rgba(img.into_raw(), w, h).ok()?;
     let (open, quit) = (MenuItem::new("Open PC Pilot", true, None), MenuItem::new("Quit PC Pilot", true, None));
     let menu = Menu::new();
-    menu.append_items(&[&open, &PredefinedMenuItem::separator(), &quit]).ok()?;
+    let button = CheckMenuItem::new("Floating button", true, button_on, None);
+    menu.append_items(&[&open, &button, &PredefinedMenuItem::separator(), &quit]).ok()?;
     let (tx, rx) = channel();
-    let (open_id, quit_id, c) = (open.id().clone(), quit.id().clone(), ctx.clone());
+    let (open_id, button_id, quit_id, c) = (open.id().clone(), button.id().clone(), quit.id().clone(), ctx.clone());
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         if e.id == open_id {
             raise(true);
+        } else if e.id == button_id {
+            let _ = tx.send(Cmd::Button);
         } else if e.id == quit_id {
             raise(true); // the window must be drawing for the app to see the request
             let _ = tx.send(Cmd::Quit);
@@ -47,12 +61,12 @@ pub fn start(ctx: &Context) -> Option<Tray> {
         }
     }));
     let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(false).with_tooltip("PC Pilot").with_icon(icon).build().ok()?;
-    Some(Tray { _icon: icon, rx })
+    Some(Tray { _icon: icon, button, rx })
 }
 
-struct Search {
+struct Search<'a> {
     own: u32,
-    want_own: bool,
+    title: &'a str,
     found: Option<HWND>,
 }
 
@@ -60,19 +74,43 @@ unsafe extern "system" fn each_window(hwnd: HWND, lp: LPARAM) -> BOOL {
     let s = unsafe { &mut *(lp.0 as *mut Search) };
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == s.own {
+        return true.into(); // never ask our own windows for their titles: that calls back into our own window procedure
+    }
     let mut buf = [0u16; 64];
     let n = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
-    if (pid == s.own) == s.want_own && String::from_utf16_lossy(&buf[..n]) == WINDOW_TITLE {
+    if String::from_utf16_lossy(&buf[..n]) == s.title {
         s.found = Some(hwnd);
         return false.into();
     }
     true.into()
 }
 
-fn find_window(own: bool) -> Option<HWND> {
-    let mut s = Search { own: std::process::id(), want_own: own, found: None };
+/// The window of another running copy of PC Pilot.
+fn find_other_window() -> Option<HWND> {
+    let mut s = Search { own: std::process::id(), title: WINDOW_TITLE, found: None };
     let _ = unsafe { EnumWindows(Some(each_window), LPARAM(&mut s as *mut Search as isize)) };
     s.found
+}
+
+/// This app's own main window, remembered by `set_main` (eframe knows it; searching for it by title from inside a
+/// frame stalls, because the lookup calls back into this very window).
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_main(h: isize) {
+    MAIN.store(h, Relaxed);
+}
+
+pub fn main_window() -> isize {
+    MAIN.load(Relaxed)
+}
+
+fn find_window(own: bool) -> Option<HWND> {
+    if own {
+        let h = MAIN.load(Relaxed);
+        return (h != 0).then(|| HWND(h as *mut _));
+    }
+    find_other_window()
 }
 
 /// Hides this app's window (it stays in the tray). Not egui's Visible(false): winit remembers its own "visible" flag,
@@ -85,8 +123,13 @@ pub fn hide_own() {
 
 /// Shows and focuses this app's window (`own`), or the one of another running copy. False when there is none.
 /// Hidden windows are found too: this is how a window hidden in the tray comes back.
-fn raise(own: bool) -> bool {
+pub fn raise(own: bool) -> bool {
     let Some(h) = find_window(own) else { return false };
+    raise_window(h);
+    true
+}
+
+pub fn raise_window(h: HWND) {
     unsafe {
         let _ = ShowWindow(h, SW_SHOW);
         if IsIconic(h).as_bool() {
@@ -94,7 +137,6 @@ fn raise(own: bool) -> bool {
         }
         let _ = SetForegroundWindow(h);
     }
-    true
 }
 
 /// True when another copy already uses this data folder and its window was brought forward; the caller should exit.

@@ -11,6 +11,13 @@ public static class GN {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  /// The process that owns the window under a screen point: a click is only sent when that is the app under test.
+  public static uint OwnerAt(int x, int y) { uint pid; GetWindowThreadProcessId(WindowFromPoint(new PT { X = x, Y = y }), out pid); return pid; }
+  public static void Click() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(90); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 }
 '@
 }
@@ -59,6 +66,10 @@ function Gui-Diff($a, $b) {
 function Gui-Pending([string]$Data) {
   $f = Join-Path $Data 'state.json'; if (-not (Test-Path $f)) { return 0 }
   try { @((Get-Content $f -Raw | ConvertFrom-Json).pending).Count } catch { -1 }
+}
+function Gui-Convs([string]$Data) {
+  $f = Join-Path $Data 'state.json'; if (-not (Test-Path $f)) { return -1 }
+  try { $j = Get-Content $f -Raw | ConvertFrom-Json; if ($null -eq $j.convs) { 0 } else { @($j.convs).Count } } catch { -1 }
 }
 function Gui-WaitUntil([scriptblock]$Cond, [int]$Sec = 10) {
   $end = (Get-Date).AddSeconds($Sec); while ((Get-Date) -lt $end) { if (& $Cond) { return $true }; Start-Sleep -Milliseconds 300 }; return $false
@@ -143,12 +154,29 @@ function Invoke-GuiSession([string]$Exe, [string]$Model) {
     if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1; Gui-Audit $win $unnamed $badText 'settings'; $back = Gui-Find $win 'Back'; if ($back) { Gui-Invoke $back; Start-Sleep -Milliseconds 600 } else { $problems.Add("no 'Back' control in Settings") } }
     else { $problems.Add("no control named 'Settings'") }
 
-    # restart keeps history, skips first run
+    # a new launch keeps the history in the sidebar, skips first run, and opens a NEW chat (not the last one)
     Stop-Process -Id $proc.Id -Force; Start-Sleep -Seconds 2
     $proc = Start-Process $Exe -PassThru; $win = Gui-Window $proc.Id 40
     if ($win) {
-      if (Gui-WaitText $win 'drive is' 40) { $steps.Add('history survived a restart') } else { $problems.Add('history missing after restart') }
+      Start-Sleep -Seconds 3
+      if (@(Gui-Texts $win) -match 'drive is') { $problems.Add('a new launch showed the last conversation instead of a new chat') } else { $steps.Add('a new launch opens a new chat') }
       if (Gui-Find $win 'Start') { $problems.Add('first-run screen shown again after restart') }
+      $row = Gui-All $win | Where-Object { (Gui-Type $_) -in 'Button', 'Custom' -and $_.Current.Name -match 'drive' } | Select-Object -First 1
+      if ($row) {
+        Gui-Invoke $row
+        if (Gui-WaitText $win 'drive is' 20) { $steps.Add('history survived a restart (opened from the sidebar)') } else { $problems.Add('the old chat did not open from the sidebar') }
+        # delete with the real pointer: onto the row, then onto the bin (the bin used to vanish just as the pointer reached it)
+        $rr = $row.Current.BoundingRectangle; $k = $rr.Width / 223.0
+        $bx = [int]($rr.Right - 20 * $k); $by = [int]($rr.Top + $rr.Height / 2)
+        [GN]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle) | Out-Null
+        [GN]::SetCursorPos([int]($rr.Left + $rr.Width / 3), $by) | Out-Null; Start-Sleep -Milliseconds 500
+        [GN]::SetCursorPos($bx, $by) | Out-Null; Start-Sleep -Milliseconds 500
+        if ([GN]::OwnerAt($bx, $by) -eq $proc.Id) {
+          [GN]::Click()
+          if (Gui-WaitUntil { (Gui-Convs $data) -eq 0 } 8) { $steps.Add('the bin deleted the conversation') } else { $problems.Add('clicking the bin did not delete the conversation') }
+        } else { $problems.Add('the pointer was not over PC Pilot, so the bin could not be tried') }
+        [GN]::SetCursorPos([int]($rr.Left - 60), $by) | Out-Null
+      } else { $problems.Add('the conversation is missing from the sidebar after a restart') }
     } else { $problems.Add('no window after restart') }
   } catch { if ($_.Exception.Message -notin 'nowin', 'nostart') { $problems.Add("exception: $($_.Exception.Message)") } }
   finally {

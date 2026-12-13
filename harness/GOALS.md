@@ -18,12 +18,14 @@ Every sentence below is a goal, and every goal has a gate in `verify.ps1` that c
 | G09 | Actions ask first, only dry-run in tests, and the confirm text reads correctly (rounding, full stops). |
 | G10 | Every user-facing string starts with a capital and says "PC Pilot", never lower-case "pcpilot". |
 | G11 | The repo has no personal paths, emails or secrets, and has its licence, README and version. |
-| G12 | In the real window: first run, Start, ask, confirm, Yes, Cancel, Settings, and a restart that keeps history (`-Gui`). |
+| G12 | In the real window: first run, Start, ask, confirm, Yes, Cancel, Settings, and a new launch that opens a fresh chat, history kept in the sidebar, and deleting a conversation with the real pointer (`-Gui`). |
 | G13 | In the real window: every control has an accessible name, and every visible label is capitalised (`-Gui`). |
 | G14 | In the real window: buttons visibly animate on hover, and Yes and Cancel share a size (`-Gui`). |
 | G15 | Nothing is left behind by the gate: no processes it started, no scheduled tasks. |
 | G16 | Closing apps asks first, refuses Windows' own programs and PC Pilot itself, stops only the program named (a throwaway copy of cmd.exe the gate starts), and honours the Settings switch. |
 | G17 | Voice text path: transcripts as a speech recogniser writes them ("at 4M", "sea drive", "p m", spoken numbers) are tidied and give the right action, and nothing runs unconfirmed. |
+| G18 | Floating button (`-Gui`): it opens when the main window is not in front, is always on top, never takes the keyboard focus or shows in Alt+Tab, is a small square on a screen, is absent when switched off in the settings, and costs under 3% of a core once it has settled. |
+| G19 | Network questions: the adapter, gateway, Wi-Fi name and signal, router latency and name lookup agree with Windows (`Get-NetRoute`, `netsh wlan`, `Test-Connection`, `Resolve-DnsName`), and every app listed as connected really holds an established connection. |
 
 ## Rules of the loop
 

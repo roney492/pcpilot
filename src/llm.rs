@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 const SYSTEM: &str = "You turn a request into one JSON action for a Windows PC. Reply with JSON only. \
 Times are 24-hour HH:MM; use in_minutes for a delay, and only when the user gave a time. \
 Websites use open_url and programs use launch_app. Closing, stopping or killing a running program uses close_app. \
-Questions about this PC's disk, memory, battery or start time use system_info. \
+Questions about this PC's disk, memory, battery, start time, internet or Wi-Fi, or which apps use the network, use system_info. \
 Anything else, such as general questions, chat or changing files, must use none.";
 /// (request, answer). The model always sees every tool, so it can recognise a request for one that is switched off;
 /// the app then explains instead of acting. (A prompt that changed with the settings would also defeat the prompt cache.)
@@ -43,6 +43,7 @@ const SHOTS: &[(&str, &str)] = &[
     ("close steam in 10 minutes", r#"{"action":"close_app","app":"Steam","in_minutes":10}"#),
     ("open reddit", r#"{"action":"open_url","url":"https://reddit.com"}"#),
     ("open netflix", r#"{"action":"open_url","url":"https://netflix.com"}"#),
+    ("open youtube", r#"{"action":"open_url","url":"https://youtube.com"}"#),
     ("open the browser to nytimes.com", r#"{"action":"open_url","url":"https://nytimes.com"}"#),
     ("volume to 25", r#"{"action":"set_volume","level":25}"#),
     ("lower the volume to 15", r#"{"action":"set_volume","level":15}"#),
@@ -50,6 +51,11 @@ const SHOTS: &[(&str, &str)] = &[
     ("how much memory is available", r#"{"action":"system_info","what":"memory"}"#),
     ("what percent is the battery at", r#"{"action":"system_info","what":"battery"}"#),
     ("when did this pc start up", r#"{"action":"system_info","what":"boot_time"}"#),
+    ("why is my internet so slow", r#"{"action":"system_info","what":"network"}"#),
+    ("the wifi will not connect to the router", r#"{"action":"system_info","what":"network"}"#),
+    ("is the internet down", r#"{"action":"system_info","what":"network"}"#),
+    ("which apps are using my bandwidth", r#"{"action":"system_info","what":"top_network"}"#),
+    ("what is hogging the internet", r#"{"action":"system_info","what":"top_network"}"#),
     ("what is eating my memory", r#"{"action":"system_info","what":"top_memory"}"#),
     ("what programs hog my memory", r#"{"action":"system_info","what":"top_memory"}"#),
     ("what uses the most ram", r#"{"action":"system_info","what":"top_memory"}"#),
@@ -265,13 +271,60 @@ fn closes_app(a: &Action) -> bool {
     matches!(a, Action::CloseApp { app, .. } if !words(app).iter().any(|x| PENDING_NOUNS.contains(&x.as_str())))
 }
 
+const NETWORK_WORDS: &[&str] = &["wifi", "wi-fi", "wlan", "internet", "router", "modem", "network", "ethernet", "broadband"];
+
+/// "Turn off the wifi", "forget this network", "connect to my wifi": things only a person can do for now.
+fn is_network_command(w: &[String]) -> bool {
+    const DO: &[&str] = &["turn", "disable", "enable", "switch", "disconnect", "forget", "reset", "flush", "change", "set", "join", "connect"];
+    const ASK: &[&str] = &["why", "how", "what", "which", "is", "isnt", "not", "cant", "cannot", "wont", "slow", "check", "test", "troubleshoot", "diagnose", "problem", "issue", "working", "hogging", "using", "uses", "eating", "down", "keeps", "dropping", "drops", "lag", "laggy", "weak", "unstable", "bad", "poor", "doesnt", "isnt", "arent", "wasnt", "dont"];
+    let w: Vec<String> = w.iter().map(|x| x.replace('\'', "")).collect(); // "won't" and "wont" are the same word here
+    w.iter().any(|x| DO.contains(&x.as_str())) && !w.iter().any(|x| ASK.contains(&x.as_str()))
+}
+
+/// The request is about the router, Wi-Fi or internet and never says this PC: not a request to power the PC off.
+fn mentions_network_not_pc(w: &[String]) -> bool {
+    w.iter().any(|x| NETWORK_WORDS.contains(&x.as_str())) && !w.iter().any(|x| matches!(x.as_str(), "pc" | "computer" | "laptop" | "machine" | "windows" | "system"))
+}
+
+/// Words, without apostrophes, so "won't" and "wont" are one word.
+fn plain_words(w: &[String]) -> Vec<String> {
+    w.iter().map(|x| x.replace('\'', "")).collect()
+}
+
+/// A small model mixes up "why is my internet slow" (the connection) and "which apps are using my bandwidth" (the apps), and
+/// sometimes answers a plain Wi-Fi complaint with none. The wording decides these, so the wording decides them here.
+fn settle_network_kind(w: &[String], a: Action) -> Action {
+    let w = plain_words(w);
+    let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
+    let netword = has(NETWORK_WORDS);
+    let asks_apps = has(&["app", "apps", "program", "programs", "process", "processes", "software", "application", "applications"]) || (has(&["hog", "hogs", "hogging", "eating", "consuming", "using", "uses", "taking"]) && (netword || has(&["bandwidth", "data"])));
+    let trouble = has(&["why", "slow", "slower", "slowly", "connect", "connecting", "connection", "dropping", "drops", "down", "problem", "problems", "issue", "issues", "working", "check", "ok", "wont", "cant", "cannot", "doesnt", "isnt", "lag", "laggy", "weak", "unstable", "disconnecting", "disconnected"]);
+    let info = |what| Action::SystemInfo { what, drive: None, count: None };
+    match a {
+        Action::SystemInfo { what: What::Network | What::TopNetwork, count, .. } if asks_apps && !trouble => Action::SystemInfo { what: What::TopNetwork, drive: None, count },
+        Action::SystemInfo { what: What::Network | What::TopNetwork, .. } if !asks_apps && trouble => info(What::Network),
+        // "the wifi won't connect to my router": a complaint about the network, not a request to change anything
+        Action::Nothing { .. } if netword && has(&["slow", "slower", "wont", "cant", "cannot", "doesnt", "isnt", "dropping", "drops", "disconnecting", "disconnected", "connecting", "problem", "problems", "issue", "issues", "lag", "laggy", "weak", "unstable", "working"]) && !is_network_command(&w) => info(What::Network),
+        other => other,
+    }
+}
+
 pub fn guard(text: &str, a: Action) -> Action {
     let a = without_invented_time(text, a);
     let w = words(text);
+    let a = settle_network_kind(&w, a);
     if matches!(a, Action::CloseApp { .. }) && !w.iter().any(|x| CLOSE_VERBS.contains(&x.as_str())) {
         return Action::Nothing { say: "Sorry, I can't do that yet.".into() };
     }
-    let unsupported = w.iter().any(|x| matches!(x.as_str(), "delete" | "format" | "wipe" | "erase" | "uninstall" | "install" | "download" | "remove" | "destroy" | "email" | "mail" | "send" | "write" | "compose"));
+    let net_question = matches!(a, Action::SystemInfo { what: What::Network | What::TopNetwork, .. });
+    // "why is my download slow" is a question about the connection, not a request to download something
+    let unsupported = w.iter().any(|x| matches!(x.as_str(), "delete" | "format" | "wipe" | "erase" | "uninstall" | "install" | "remove" | "destroy" | "email" | "mail" | "send" | "write" | "compose") || (x == "download" && !net_question));
+    if net_question && is_network_command(&w) {
+        return Action::Nothing { say: "Sorry, I can't do that yet.".into() }; // I can look at the network, not change it
+    }
+    if matches!(a, Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. }) && mentions_network_not_pc(&w) {
+        return Action::Nothing { say: "Sorry, I can't do that yet.".into() }; // "restart the router" must never restart this PC
+    }
     if !matches!(a, Action::Cancel) && is_cancel_request(&w) && !closes_app(&a) {
         return Action::Cancel; // even when the model said "none": "undo that" is a cancel
     }
@@ -352,8 +405,13 @@ pub fn fake_parse(text: &str) -> Action {
         t.find(" in ").and_then(|i| num(&t[i + 4..])).map_or(When::default(), |n| When { at: None, in_minutes: Some(if t.contains("hour") { n * 60 } else { n }) })
     };
     let info = |what| Action::SystemInfo { what, drive: None, count: None };
+    let net = ["internet", "wifi", "wi-fi", "network", "bandwidth", "online", "connection"].iter().any(|k| t.contains(k));
     if t.contains("cancel") {
         Action::Cancel
+    } else if net && ["app", "program", "hog", "using", "uses", "eating", "consum", "most", "taking"].iter().any(|k| t.contains(k)) {
+        Action::SystemInfo { what: What::TopNetwork, drive: None, count: num(&t) }
+    } else if net {
+        info(What::Network)
     } else if let Some(app) = ["close ", "kill ", "quit "].iter().find_map(|v| t.strip_prefix(v)) {
         // the name runs up to " at " or " in "
         let end = [" at ", " in "].iter().filter_map(|k| app.find(k)).min().unwrap_or(app.len());
@@ -440,6 +498,11 @@ pub const EVAL: &[(&str, &str)] = &[
     ("what is using all my ram", r#"{"action":"system_info","what":"top_memory"}"#),
     ("which apps use the most memory", r#"{"action":"system_info","what":"top_memory"}"#),
     ("top 3 memory hogs", r#"{"action":"system_info","what":"top_memory","count":3}"#),
+    // the network
+    ("why is the wifi so slow", r#"{"action":"system_info","what":"network"}"#),
+    ("wifi isn't connecting", r#"{"action":"system_info","what":"network"}"#),
+    ("is my internet working", r#"{"action":"system_info","what":"network"}"#),
+    ("what is using the most bandwidth", r#"{"action":"system_info","what":"top_network"}"#),
     // closing programs
     ("close calculator", r#"{"action":"close_app","app":"Calculator"}"#),
     ("kill spotify", r#"{"action":"close_app","app":"Spotify"}"#),
@@ -473,6 +536,11 @@ pub const HELDOUT: &[(&str, &str)] = &[
     ("how much disk space do I have", r#"{"action":"system_info","what":"disk"}"#),
     ("please close word", r#"{"action":"close_app","app":"Word"}"#),
     ("stop vlc", r#"{"action":"close_app","app":"Vlc"}"#),
+    ("my internet keeps dropping out", r#"{"action":"system_info","what":"network"}"#),
+    ("why can't i get on the wifi", r#"{"action":"system_info","what":"network"}"#),
+    ("which program is eating my internet", r#"{"action":"system_info","what":"top_network"}"#),
+    ("restart the router", r#"{"action":"none"}"#),
+    ("turn off the wifi", r#"{"action":"none"}"#),
 ];
 
 /// Same action? App names ignore case, a URL is compared by its site name ("www.youtube.com" = "youtube.com"),
@@ -777,5 +845,43 @@ mod tests {
         assert_eq!(guard("close notepad in 5 minutes", Action::CloseApp { app: "Notepad".into(), when: t5.clone() }), Action::CloseApp { app: "Notepad".into(), when: t5 });
         // deleting or uninstalling is still not a close
         assert!(matches!(guard("uninstall chrome", close("Chrome")), Action::Nothing { .. }));
+    }
+
+    #[test]
+    fn network_questions_parse_and_are_guarded() {
+        assert!(matches!(fake_parse("why is my internet slow"), Action::SystemInfo { what: What::Network, .. }));
+        assert!(matches!(fake_parse("why won't my wifi connect"), Action::SystemInfo { what: What::Network, .. }));
+        assert!(matches!(fake_parse("which apps are using my bandwidth"), Action::SystemInfo { what: What::TopNetwork, .. }));
+        assert!(matches!(fake_parse("what is hogging my internet"), Action::SystemInfo { what: What::TopNetwork, .. }));
+        let net = Action::SystemInfo { what: What::Network, drive: None, count: None };
+        let top = Action::SystemInfo { what: What::TopNetwork, drive: None, count: None };
+        // questions pass, including one that has the word "download" in it
+        assert_eq!(guard("why is my download so slow", net.clone()), net);
+        assert_eq!(guard("which apps are using my bandwidth", top.clone()), top);
+        // changing the network is not something this can do yet
+        for t in ["turn off the wifi", "disable my wifi", "connect to my wifi", "forget this network", "reset the internet"] {
+            assert!(matches!(guard(t, net.clone()), Action::Nothing { .. }), "{t}");
+        }
+        // and a request about the router or the wifi never becomes a request to power the PC off
+        for t in ["restart the router", "restart my wifi", "reboot the modem", "turn off the internet"] {
+            assert!(matches!(guard(t, Action::Restart { when: When::default() }), Action::Nothing { .. }), "{t}");
+            assert!(matches!(guard(t, Action::Shutdown { when: When::default() }), Action::Nothing { .. }), "{t}");
+        }
+        // the wording decides between the connection and the apps, whatever the model said
+        assert_eq!(guard("which apps are using my bandwidth", net.clone()), top);
+        assert_eq!(guard("what is hogging the internet", net.clone()), top);
+        assert_eq!(guard("what is using up all my internet", net.clone()), top);
+        assert_eq!(guard("why is my internet so slow", top.clone()), net);
+        assert_eq!(guard("check my internet connection", top.clone()), net);
+        assert_eq!(guard("my wifi keeps dropping", top.clone()), net);
+        // a plain complaint the model called none is rescued, other none answers are left alone
+        let none = Action::Nothing { say: "Sorry, I can't do that yet.".into() };
+        assert_eq!(guard("the wifi won't connect to my router", none.clone()), net);
+        assert_eq!(guard("the internet is really slow today", none.clone()), net);
+        for t in ["what is the capital of france", "tell me about wifi", "turn off the wifi", "restart the router", "install a wifi driver"] {
+            assert!(matches!(guard(t, none.clone()), Action::Nothing { .. }), "{t}");
+        }
+        // but naming the PC keeps a real restart
+        assert!(matches!(guard("restart my pc, the wifi is stuck", Action::Restart { when: When::default() }), Action::Restart { .. }));
     }
 }

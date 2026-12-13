@@ -877,15 +877,146 @@ pub fn logo(ui: &mut Ui, p: &Pal, size: f32, animate: bool, glow: bool) {
     }
 }
 
-/// Three bouncing dots.
+/// Three dots in the accent gradient with a pulse running through them. No outline: it is just the dots.
 pub fn thinking_dots(ui: &mut Ui, p: &Pal) {
     let (rect, _) = ui.allocate_exact_size(vec2(60.0, 26.0), Sense::hover());
     let t = ui.input(|i| i.time) as f32;
     for i in 0..3 {
-        let y = -5.0 * (t * 7.0 - i as f32 * 0.9).sin().max(0.0);
-        ui.painter().circle_filled(pos2(rect.left() + 10.0 + i as f32 * 20.0, rect.center().y + y), 4.5, p.text2);
+        let k = (t * 4.2 - i as f32 * 0.7).sin() * 0.5 + 0.5; // 0..1, travels from the first dot to the last
+        let col = p.accent.lerp_to_gamma(p.accent_ink, i as f32 / 2.0);
+        ui.painter().circle_filled(pos2(rect.left() + 10.0 + i as f32 * 20.0, rect.center().y - 3.5 * k), 3.6 + 1.8 * k, col.gamma_multiply(0.4 + 0.6 * k));
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+// ---------- background motion ----------
+
+/// Windows' own "Show animations in Windows" switch. When it is off, nothing here moves by itself.
+pub fn motion_ok() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+        let mut on = windows::core::BOOL(1);
+        let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+        read.is_err() || on.as_bool()
+    })
+}
+
+/// A soft round glow: bright in the middle, fading to nothing at the edge (a mesh, so it costs a few hundred triangles).
+pub fn glow(pa: &Painter, c: Pos2, r: f32, col: Color32) {
+    const N: u32 = 28;
+    let mut m = Mesh::default();
+    m.colored_vertex(c, col);
+    for (f, a) in [(0.35f32, 0.62f32), (0.65, 0.22), (1.0, 0.0)] {
+        for i in 0..N {
+            let ang = i as f32 / N as f32 * std::f32::consts::TAU;
+            m.colored_vertex(c + vec2(ang.cos(), ang.sin()) * r * f, col.gamma_multiply(a));
+        }
+    }
+    for i in 0..N {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+    }
+    for ring in 0..2 {
+        let (a, b) = (1 + ring * N, 1 + (ring + 1) * N);
+        for i in 0..N {
+            let j = (i + 1) % N;
+            m.add_triangle(a + i, b + i, b + j);
+            m.add_triangle(a + i, b + j, a + j);
+        }
+    }
+    pa.add(Shape::mesh(m));
+}
+
+fn hash01(x: f32) -> f32 {
+    (x.sin() * 43758.547).fract().abs()
+}
+
+/// Slow ambient light behind the chat and the sidebar: three soft glows drifting in the brand colours, and a few specks
+/// rising like a climb out of the clouds. It only moves while the window is in front (and Windows animations are on);
+/// otherwise it stands still, so nothing repaints in the background. `still` is for screenshots.
+pub fn ambient(ui: &Ui, rect: Rect, p: &Pal, seed: f32, dots: usize, still: bool) {
+    let live = !still && motion_ok() && ui.input(|i| i.focused);
+    let time = if live { ui.input(|i| i.time) } else { 24.0 };
+    let t = time as f32;
+    let pa = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let (w, h) = (rect.width(), rect.height());
+    let r = (0.42 * (w + h) / 2.0).clamp(150.0, 420.0);
+    let a = if p.dark { 0.12 } else { 0.14 };
+    for (k, col) in [p.accent, p.accent2, p.accent].into_iter().enumerate() {
+        let ph = seed + k as f32 * 2.1;
+        let (u, v) = (0.5 + 0.42 * (t * 0.071 + ph).sin(), 0.5 + 0.42 * (t * 0.053 + ph * 1.7).cos());
+        glow(&pa, pos2(rect.left() + u * w, rect.top() + v * h), r, col.gamma_multiply(a));
+    }
+    for i in 0..dots {
+        let f = i as f32;
+        let (h1, h2, h3) = (hash01(f * 1.7 + seed), hash01(f * 3.1 + seed + 9.0), hash01(f * 5.3 + seed + 3.0));
+        let rise = ((time * (0.010 + 0.018 * h2 as f64)) + h1 as f64).fract() as f32; // 0 at the bottom, 1 at the top
+        let x = rect.left() + h3 * w + 9.0 * (t * 0.6 + f).sin();
+        let col = if i % 2 == 0 { p.accent } else { p.accent_ink };
+        pa.circle_filled(pos2(x, rect.bottom() - rise * h), 0.9 + 1.7 * h2, col.gamma_multiply((rise * std::f32::consts::PI).sin() * if p.dark { 0.55 } else { 0.5 }));
+    }
+    if live {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
+/// Body text written out from left to right: `k` (0 to 1) is how much of it shows. The line breaks are those of the
+/// finished text, so nothing jumps while it is written; a small glowing dot marks the place being written.
+pub fn typed(ui: &mut Ui, p: &Pal, text: &str, k: f32) -> Response {
+    if k >= 1.0 {
+        return label(ui, body(text, p));
+    }
+    let g = ui.painter().layout(text.to_owned(), FontId::proportional(15.0), p.text, ui.available_width());
+    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text.to_owned())); // screen readers get all of it at once
+    let total: usize = g.rows.iter().map(|r| r.glyphs.len()).sum();
+    let mut left = (k * total as f32) as usize;
+    let (mut full, mut part, mut dot) = (None::<Rect>, None::<Rect>, None::<Pos2>);
+    for row in &g.rows {
+        let (top, n) = (rect.top() + row.pos.y, row.glyphs.len());
+        let band = |x: f32| Rect::from_min_max(pos2(rect.left(), top - 2.0), pos2(rect.left() + x, top + row.size.y + 2.0));
+        if left >= n {
+            full = Some(full.map_or(band(rect.width() + 4.0), |f| f.union(band(rect.width() + 4.0))));
+            left -= n;
+        } else {
+            let x = if left == 0 { 0.0 } else { row.glyphs[left].pos.x };
+            part = Some(band(x));
+            dot = Some(pos2(rect.left() + x, top + row.size.y * 0.5));
+            break;
+        }
+    }
+    let pa = ui.painter().clone();
+    for clip in [full, part].into_iter().flatten() {
+        pa.with_clip_rect(clip.intersect(ui.clip_rect())).galley(rect.min, g.clone(), p.text);
+    }
+    if let Some(d) = dot {
+        glow(&pa, d, 9.0, p.accent2.gamma_multiply(0.55));
+        pa.circle_filled(d, 2.2, p.accent2);
+    }
+    resp
+}
+
+/// The "Floating button" row in Settings. True when the switch was changed.
+pub fn floating_row(ui: &mut Ui, p: &Pal, on: &mut bool) -> bool {
+    let mut changed = false;
+    card_m(ui, p, if *on { p.border } else { p.border.gamma_multiply(0.6) }, p.card, p.dark, 12, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 17.0, p.accent.gamma_multiply(0.18));
+            mark(ui.painter(), Rect::from_center_size(r.center(), vec2(22.0, 22.0)), p, if *on { 1.0 } else { 0.45 });
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 70.0).max(120.0));
+                ui.spacing_mut().item_spacing.y = 2.0;
+                label(ui, RichText::new("Floating button").font(semibold(15.0)).color(p.text));
+                label(ui, RichText::new("A small button over your other windows. Click it to open PC Pilot, drag it to move it.").size(12.5).color(p.text2));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                changed = toggle(ui, p, on, "Floating button").changed();
+            });
+        });
+    });
+    changed
 }
 
 /// Pulsing amber dot for the pending strip.
@@ -913,7 +1044,7 @@ const ROWS: &[(Icon, &str, &str, &str)] = &[
     (Icon::Globe, "Open websites", "Open a web address in your browser.", "open_url"),
     (Icon::Speaker, "Volume", "Change the speaker volume.", "volume"),
     (Icon::Clock, "Do things later", "Do any of the above at a time you pick, within 24 hours. The PC must be on.", "schedule"),
-    (Icon::Info, "System info", "Check things like disk space, memory and battery. It only reads information, it never changes anything.", "system_info"),
+    (Icon::Info, "System info", "Check things like disk space, memory, battery and your internet connection. It only reads information, it never changes anything. Connection checks send a few small test pings.", "system_info"),
 ];
 
 fn pref_mut<'a>(p: &'a mut Prefs, key: &str) -> &'a mut crate::actions::ToolPref {
