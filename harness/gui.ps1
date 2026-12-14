@@ -222,7 +222,7 @@ function Invoke-VoiceGui([string]$Exe, [string]$Model, [string]$Cache, [string]$
     else {
       Start-Sleep -Seconds 3
       if (Gui-Find $win 'Speak') { $problems.Add('a Speak button is shown without the voice files') }
-      $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 }
+      $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 } $mt = Gui-Find $win 'Model & data'; if ($mt) { Gui-Invoke $mt; Start-Sleep -Milliseconds 600 } # the Voice section is on this tab
       $dl = Gui-Find $win 'Download voice pack'
       if (-not $dl) { $problems.Add("no 'Download voice pack' button in Settings") }
       else {
@@ -255,7 +255,7 @@ function Invoke-VoiceGui([string]$Exe, [string]$Model, [string]$Cache, [string]$
         $mic = Gui-Find $win 'Speak'; if ($mic) { Gui-Invoke $mic; $d = $null; for ($i = 0; $i -lt 20 -and -not $d; $i++) { Start-Sleep -Milliseconds 300; $d = Gui-Find $win 'Discard' } }
         if ($d) { Gui-Invoke $d; Start-Sleep -Seconds 5; $after = @(@(Gui-Texts $win) -match '^Restart in 30 minutes$').Count; if ($after -eq $before -and -not (Gui-Find $win 'Stop listening')) { $steps.Add('Discard sends nothing') } else { $problems.Add('Discard still sent what was said') } } else { $problems.Add('no Discard button while listening') }
         # Settings: the switch and the way to remove the files
-        $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 }
+        $set = Gui-Find $win 'Settings'; if ($set) { Gui-Invoke $set; Start-Sleep -Seconds 1 } $mt = Gui-Find $win 'Model & data'; if ($mt) { Gui-Invoke $mt; Start-Sleep -Milliseconds 600 } # the Voice section is on this tab
         if ((Gui-All $win | Where-Object { $_.Current.Name -eq 'Talk to PC Pilot' }) -and (Gui-Find $win 'Remove voice files')) { $steps.Add('Settings has the Talk to PC Pilot switch and Remove voice files') } else { $problems.Add('Settings lacks the Talk to PC Pilot switch or Remove voice files') }
       }
     }
