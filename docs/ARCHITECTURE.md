@@ -10,6 +10,10 @@ Read this when you change how a request becomes an action, add or change an acti
 - `text.rs`: shapes every user-visible string (capitals, Windows time format, durations, sizes with 1 GB = 1024^3).
 - `ui.rs`: palettes, fonts, icons, brand mark, custom widgets, the tool rows (see UI.md). `tray.rs`: tray icon, single instance. `pill.rs`: the floating button. `netdiag.rs`: the network questions. `crashes.rs`: the crash history. `voice.rs`: speech to text from an optional voice pack (see VOICE.md; `--transcribe`, `--hear`). `download.rs`: the one model download (see BUILD.md).
 
+## Windows and Linux
+
+Shared code holds the logic; each system call has a `#[cfg(windows)]` and a `#[cfg(target_os = "linux")]` version side by side. `linux.rs` and `tray_linux.rs` hold the larger Linux parts. `netdiag.rs`, `crashes.rs`, `pill.rs` and `voice.rs` are Windows only. The prompt, grammar and model are the same: `not_here()` in `actions.rs` says what Linux cannot do yet, and `plan` and `execute` both check it. See [LINUX.md](LINUX.md).
+
 ## From text to action
 
 1. Text arrives from the GUI input box or from `--run` / `--parse`.

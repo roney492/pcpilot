@@ -2,14 +2,22 @@
 #![allow(deprecated)]
 //! PC Pilot (pcpilot): type what you want your PC to do. A small local model turns it into a whitelisted action.
 mod actions;
+mod autostart;
 mod download;
 mod llm;
+#[cfg(windows)]
 mod crashes;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod netdiag;
+#[cfg(windows)]
 mod pill;
 mod speech;
 mod text;
+#[cfg(windows)]
 mod voice;
+#[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 mod tray;
 mod ui;
 
@@ -37,6 +45,7 @@ impl Args {
 }
 
 /// A GUI-subsystem exe has no console. Borrow the parent's, so `--run` prints into PowerShell.
+#[cfg(windows)]
 fn attach_console() {
     use windows::Win32::Foundation::GENERIC_WRITE;
     use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_WRITE, OPEN_EXISTING};
@@ -62,6 +71,7 @@ fn main() {
         unsafe { std::env::set_var("PCPILOT_DATA_DIR", d) }; // set before any thread starts
     }
     let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--help"].iter().any(|f| args.flag(f));
+    #[cfg(windows)]
     if cli {
         attach_console();
     }
@@ -72,12 +82,12 @@ fn main() {
         // --hover/--press/--focus <label> render that button settled in that state (one label at a time)
         let (h, p, f) = (args.val("--hover"), args.val("--press"), args.val("--focus"));
         let force = h.clone().or(p.clone()).or(f.clone()).map(|label| ui::Force { label, hover: h.is_some() || p.is_some(), press: p.is_some(), focus: f.is_some() });
-        return gui(Some(Shot { path: args.val("--screenshot").unwrap_or_default(), scene: args.val("--scene"), dark, size, scale, force }));
+        return gui(Some(Shot { path: args.val("--screenshot").unwrap_or_default(), scene: args.val("--scene"), dark, size, scale, force }), false);
     }
     if cli {
         std::process::exit(run_cli(&args));
     }
-    gui(None);
+    gui(None, args.flag(autostart::FLAG));
 }
 
 const HELP: &str = "pcpilot --parse \"<text>\" [--json]\n\
@@ -89,6 +99,7 @@ pcpilot --hear <file.wav> [--yes] [--json]   (transcribe, then run it as a spoke
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
+pcpilot --autostart   (what the sign-in entry runs: the window starts hidden in the tray)\n\
 pcpilot --screenshot out.png [--scene NAME] [--theme dark|light] [--size 980x680] [--scale 1.25]\n\
         [--hover|--press|--focus yes|cancel|start|...]\n\
   scenes: firstrun firstrun_bottom history chat confirm pending download settings empty memory\n\
@@ -227,6 +238,11 @@ fn run_cli(args: &Args) -> i32 {
     if args.flag("--parse") && args.val("--parse").is_none() {
         return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --parse \"open Spotify\"", 2);
     }
+    #[cfg(not(windows))]
+    if args.flag("--transcribe") || args.flag("--hear") {
+        return fail(json_mode, "voice_error", "Voice isn't available on Linux yet.", 5);
+    }
+    #[cfg(windows)]
     if let Some(wav) = args.val("--transcribe") {
         return match voice::transcribe_file(&wav) {
             Ok(h) => emit(json_mode, json!({"ok": true, "text": h.text, "partials": h.partials, "audio_s": h.audio_s, "load_ms": h.load_ms as u64, "process_s": h.process_s}), &h.text, 0),
@@ -234,6 +250,9 @@ fn run_cli(args: &Args) -> i32 {
         };
     }
     // --hear: a recording stands in for the microphone: what it says is run as a spoken request
+    #[cfg(not(windows))]
+    let heard: Option<String> = None;
+    #[cfg(windows)]
     let heard = match args.val("--hear").map(|w| voice::transcribe_file(&w)) {
         Some(Ok(h)) => Some(h.text),
         Some(Err(e)) => return fail(json_mode, "voice_error", &e, 5),
@@ -326,18 +345,25 @@ struct Shot {
 /// Set by a scripted test scene that failed, so the process exits non-zero.
 static EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-fn gui(shot: Option<Shot>) {
+fn gui(shot: Option<Shot>, at_sign_in: bool) {
     if shot.is_none() && tray::another_is_running(&data_dir()) {
         return; // it came forward instead
     }
     let size = shot.as_ref().map_or((980.0, 680.0), |s| s.size);
-    let viewport = ViewportBuilder::default().with_title(ui::WINDOW_TITLE).with_inner_size([size.0, size.1]).with_min_inner_size([720.0, 520.0]).with_icon(window_icon());
+    let viewport = ViewportBuilder::default().with_app_id("pcpilot").with_title(ui::WINDOW_TITLE).with_inner_size([size.0, size.1]).with_min_inner_size([720.0, 520.0]).with_icon(window_icon());
     let mut opts = eframe::NativeOptions { viewport, ..Default::default() };
     if shot.is_some() {
         // a window nobody is looking at is throttled by vsync; screenshots should not wait for it
         opts.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     }
-    if let Err(e) = eframe::run_native(ui::WINDOW_TITLE, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot))))) {
+    // Wayland lets no app hide or place its own window, which the tray needs, so ask for X11 (XWayland) when it is there.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+        opts.event_loop_builder = Some(Box::new(|b| {
+            winit::platform::x11::EventLoopBuilderExtX11::with_x11(b);
+        }));
+    }
+    if let Err(e) = eframe::run_native(ui::WINDOW_TITLE, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot, at_sign_in))))) {
         log(&format!("window: {e}"));
     }
     let code = EXIT.load(std::sync::atomic::Ordering::Relaxed);
@@ -432,12 +458,18 @@ struct App {
     tray: Option<tray::Tray>,
     quitting: bool,
     /// The floating button: what it shares with its window, and whether its window exists.
+    #[cfg(windows)]
     pill: std::sync::Arc<pill::Shared>,
+    #[cfg(windows)]
     pill_on: bool,
+    /// Whether PC Pilot starts at sign-in, as last read or set.
+    autostart: bool,
+    /// Started by the sign-in entry: frames left until the window goes to the tray (0: it stays).
+    hide_in: u8,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, shot: Option<Shot>) -> App {
+    fn new(cc: &eframe::CreationContext<'_>, shot: Option<Shot>, at_sign_in: bool) -> App {
         let ctx = cc.egui_ctx.clone();
         if let Some(rs) = &cc.wgpu_render_state {
             let i = rs.adapter.get_info();
@@ -486,11 +518,21 @@ impl App {
             ctx: ctx.clone(),
             tray: None,
             quitting: false,
+            #[cfg(windows)]
             pill: Default::default(),
+            #[cfg(windows)]
             pill_on: false,
+            autostart: false,
+            hide_in: 0,
         };
         if app.persist {
             app.tray = tray::start(&ctx, app.prefs.button); // no tray icon for screenshot scenes
+            app.autostart = autostart::is_on();
+        }
+        // Hide only when there is a way back and nothing to set up. The first frame shows the window whatever we ask,
+        // so hiding waits for the second.
+        if at_sign_in && app.tray.is_some() && app.prefs.first_run_done {
+            app.hide_in = 2;
         }
         if !app.prefs.first_run_done {
             app.screen = Screen::FirstRun;
@@ -1073,6 +1115,17 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut Ui, frame: &mut eframe::Frame) {
         let t_start = std::time::Instant::now();
         let ctx = root.ctx().clone();
+        #[cfg(not(windows))]
+        let _ = frame; // only Windows needs the window's handle
+        if self.hide_in > 0 {
+            self.hide_in -= 1;
+            if self.hide_in == 0 {
+                tray::hide_own();
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        #[cfg(windows)]
         if tray::main_window() == 0 {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(RawWindowHandle::Win32(w)) = frame.window_handle().map(|h| h.as_raw()) {
@@ -1084,10 +1137,12 @@ impl eframe::App for App {
             match cmd {
                 tray::Cmd::Quit => {
                     self.quitting = true;
+                    #[cfg(windows)]
                     self.close_pill();
                     self.tray = None; // takes the icon out of the tray
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
+                #[cfg(windows)]
                 tray::Cmd::Button => {
                     self.prefs.button = !self.prefs.button;
                     self.save_prefs();
@@ -1101,6 +1156,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose); // the X hides the window; the tray keeps PC Pilot running
             tray::hide_own();
         }
+        #[cfg(windows)]
         self.pill_update(&ctx);
         ui::track_keyboard(&ctx);
         if self.bar_dark != Some(self.pal.dark) && ui::style_title_bar(&self.pal) {
@@ -1148,6 +1204,7 @@ impl eframe::App for App {
 }
 impl App {
     /// Keeps the floating button in step with the settings. When it is on screen is decided by its own thread.
+    #[cfg(windows)]
     fn pill_update(&mut self, ctx: &Context) {
         use std::sync::atomic::Ordering::Relaxed;
         if pill::take_hide() && self.prefs.button {
@@ -1175,6 +1232,7 @@ impl App {
     }
 
     /// Stops showing the button and remembers where the user left it.
+    #[cfg(windows)]
     fn close_pill(&mut self) {
         if !self.pill_on {
             return;
@@ -1668,7 +1726,8 @@ impl App {
                         if !ready {
                             ui::label(ui, RichText::new("Download the model first, then press Start.").size(12.5).color(p.warn));
                         }
-                        ui::label(ui, RichText::new("PC Pilot never asks for administrator rights. If Windows shows an admin prompt, it is not from PC Pilot.").size(12.0).color(p.muted));
+                        let promise = if cfg!(windows) { "PC Pilot never asks for administrator rights. If Windows shows an admin prompt, it is not from PC Pilot." } else { "PC Pilot never asks for your password. If you are asked for one, it is not from PC Pilot." };
+                        ui::label(ui, RichText::new(promise).size(12.0).color(p.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(ready, |ui| {
@@ -1740,13 +1799,25 @@ impl App {
                             }
                         }
                     });
-                    ui.add_space(6.0);
-                    let mut on = self.prefs.button;
-                    if ui::floating_row(ui, &p, &mut on) {
-                        self.prefs.button = on;
-                        self.save_prefs();
-                        if let Some(t) = &self.tray {
-                            t.set_button(on);
+                    #[cfg(windows)]
+                    {
+                        ui.add_space(6.0);
+                        let mut on = self.prefs.button;
+                        if ui::switch_row(ui, &p, &mut on, "Floating button", "A small button over your other windows. Click it to open PC Pilot, drag it to move it.") {
+                            self.prefs.button = on;
+                            self.save_prefs();
+                            if let Some(t) = &self.tray {
+                                t.set_button(on);
+                            }
+                        }
+                    }
+                    ui.add_space(10.0);
+                    ui::label(ui, ui::section("Startup", &p));
+                    let mut on = self.autostart;
+                    if ui::switch_row(ui, &p, &mut on, "Start PC Pilot when I sign in", "It starts out of the way in the tray, ready when you want it.") {
+                        match autostart::set(on) {
+                            Ok(()) => self.autostart = on,
+                            Err(e) => log(&format!("start at sign-in: {e}")),
                         }
                     }
                     ui.add_space(10.0);

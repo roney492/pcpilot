@@ -7,6 +7,8 @@
 
 Ask it why your internet is slow, why an app crashed or why your PC restarted by itself, or tell it to open an app, change the volume or schedule a shutdown.
 
+Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet and crash questions and closing apps aren't there yet.
+
 <p>
   <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
   <a href="https://github.com/roney492/pcpilot/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/roney492/pcpilot/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0E1729"></a>
@@ -14,6 +16,7 @@ Ask it why your internet is slow, why an app crashed or why your PC restarted by
 </p>
 <p>
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2DA8FF?style=flat-square&logo=windows&logoColor=white&labelColor=0E1729">
+  <img alt="Ubuntu" src="https://img.shields.io/badge/Ubuntu-22.04%2B-2DA8FF?style=flat-square&logo=ubuntu&logoColor=white&labelColor=0E1729">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-FFB020?style=flat-square&logo=rust&logoColor=white&labelColor=0E1729">
   <img alt="Runs on your PC" src="https://img.shields.io/badge/AI-runs%20on%20your%20PC-34D399?style=flat-square&labelColor=0E1729">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-34D399?style=flat-square&labelColor=0E1729">
@@ -114,10 +117,12 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 - **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
-- **No admin rights, ever.** If Windows shows an admin prompt, it isn't from PC Pilot.
+- **No admin rights, ever.** If Windows shows an admin prompt, or Ubuntu asks for your password, it isn't from PC Pilot.
 - **Local.** The AI runs on your PC and what you type never leaves it. The internet is used once, to download the model, and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.
 
 ## Get started
+
+### Windows
 
 You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit, a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
 
@@ -125,9 +130,25 @@ You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit
 2. Double-click it. On first run, tick the things you want it to do.
 3. Click **Download model** (once, ~1 GB), then say what you want.
 
+### Ubuntu
+
+You need Ubuntu 22.04 or later, 64-bit, a CPU with AVX2, and the same disk space and memory as above.
+
+1. Download the `.deb` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
+2. Install it: `sudo apt install ./pcpilot-<version>-linux-amd64.deb`
+3. Open **PC Pilot** from the app grid, then download the model as on Windows.
+
+Not on Ubuntu yet: closing apps, the internet and Wi-Fi questions, crash history, the floating button and voice. Scheduled items run while you are signed in. On Wayland, PC Pilot runs through XWayland. The tray icon needs the AppIndicator extension, which Ubuntu has switched on by default.
+
+The release files are also on [GitHub Packages](https://github.com/roney492/pcpilot/pkgs/container/pcpilot): `oras pull ghcr.io/roney492/pcpilot:latest`.
+
+### Both
+
+To have PC Pilot start when you sign in, turn on **Start PC Pilot when I sign in** in Settings. It starts hidden in the tray.
+
 PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
 
-A small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), or right-click it for a small menu (**Open PC Pilot**, **Hide this button**, **Quit PC Pilot**). Turn it off with the **Floating button** switch in Settings, the tray menu or that menu. It never takes the keyboard focus from the app you are typing in.
+On Windows, a small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), or right-click it for a small menu (**Open PC Pilot**, **Hide this button**, **Quit PC Pilot**). Turn it off with the **Floating button** switch in Settings, the tray menu or that menu. It never takes the keyboard focus from the app you are typing in.
 
 Every launch starts a **new chat**; earlier chats stay in the sidebar, and the bin that appears on a row deletes one. Answers are written out as they arrive, and soft light drifts slowly behind the chat and the sidebar. All of the motion pauses when the window is not in front, and stops completely if you turn off animations in Windows (Settings, Accessibility, Visual effects).
 
@@ -144,6 +165,14 @@ cargo build --release          # -> target\release\pcpilot.exe
 ```
 
 The first build compiles llama.cpp and takes a few minutes and several GB of disk. If you change the `[env]` block in `.cargo/config.toml`, run `cargo clean -p llama-cpp-sys-2 --release` so llama.cpp is rebuilt.
+
+On Ubuntu:
+
+```bash
+sudo apt install libgtk-3-dev libxkbcommon-dev libclang-dev cmake
+cargo build --release          # -> target/release/pcpilot
+cargo install cargo-deb && cargo deb     # -> target/debian/*.deb
+```
 
 ## Try it from the command line
 
@@ -177,9 +206,9 @@ Every push and pull request is also built and tested by [GitHub Actions](.github
 
 ## Status
 
-Early preview, built and tested on Windows 11.
+Early preview, built and tested on Windows 11. Ubuntu support is new.
 
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, Linux, GPU acceleration, recurring schedules.
+Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, GPU acceleration, recurring schedules.
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 

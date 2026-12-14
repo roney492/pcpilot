@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PC Pilot
+Comment=Tell your PC what to do, in your own words
+Exec=pcpilot
+Icon=pcpilot
+Terminal=false
+Categories=Utility;
+StartupWMClass=pcpilot
