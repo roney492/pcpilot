@@ -80,7 +80,15 @@ pub fn plain_time(t: NaiveTime) -> String {
     format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, m, if h < 12 { "am" } else { "pm" })
 }
 
+/// The clock as GNOME shows it: 24-hour when the desktop says so.
+#[cfg(target_os = "linux")]
+pub fn fmt_time(t: NaiveTime) -> String {
+    static H24: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *H24.get_or_init(|| crate::linux::gsetting("clock-format").is_some_and(|v| v == "24h")) { t.format("%H:%M").to_string() } else { plain_time(t) }
+}
+
 /// The clock in the user's Windows regional format ("4:00 am" or "04:00").
+#[cfg(windows)]
 pub fn fmt_time(t: NaiveTime) -> String {
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};

@@ -1,6 +1,6 @@
 # PC Pilot developer docs
 
-PC Pilot is a Windows desktop app written in Rust. You type a request in plain words, and a small language model running on your own CPU (llama.cpp, compiled into the exe) turns it into one action from a fixed list. The model's output is forced into a strict JSON shape by a grammar, the app checks it against your Settings, and it asks you to confirm before anything happens. It is one egui window in one `.exe`, and the internet is used once, to download the model.
+PC Pilot is a Windows and Ubuntu desktop app written in Rust. You type a request in plain words, and a small language model running on your own CPU (llama.cpp, compiled into the exe) turns it into one action from a fixed list. The model's output is forced into a strict JSON shape by a grammar, the app checks it against your Settings, and it asks you to confirm before anything happens. It is one egui window in one `.exe`, and the internet is used once, to download the model.
 
 | Page | Read this when... |
 |---|---|
@@ -17,6 +17,7 @@ Short pages for agents who are about to change something (each starts with "Read
 | [SAFETY.md](SAFETY.md) | you touch a guard, a confirm card, close apps, scheduling or the network. |
 | [HARNESS.md](HARNESS.md) | you run the tests, the gate or the eval, or edit `harness/`. |
 | [BUILD.md](BUILD.md) | you build, bump a version, release or touch CI. |
+| [LINUX.md](LINUX.md) | you touch the Linux build, or are checking it before a release. |
 | [UI.md](UI.md) | you change the look, an icon, the window or the tray. |
 | [VOICE.md](VOICE.md) | you touch anything about voice or the microphone (researched, in progress). |
 

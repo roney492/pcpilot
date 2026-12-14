@@ -1,7 +1,7 @@
 name: Build release asset
 
-# Manual. Builds the exe on a clean Windows runner and attaches it to an existing release, next to the
-# locally tested exe, under a name that includes the tag. It never replaces another asset.
+# Manual. Builds the Windows exe and the Ubuntu package on clean runners, attaches them to an existing release
+# under names that include the tag, then publishes the same files to GitHub Packages. It never replaces a release asset.
 on:
   workflow_dispatch:
     inputs:
@@ -12,13 +12,12 @@ on:
 permissions:
   contents: write
 
-env:
-  LIBCLANG_PATH: C:\Program Files\LLVM\bin
-
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,3 +50,74 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ inputs.tag }}" "$env:ASSET" "$env:ASSET.sha256" --repo "${{ github.repository }}"
+
+  linux:
+    runs-on: ubuntu-22.04 # the oldest glibc the package supports
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libclang-dev cmake
+
+      - name: Build and test
+        env:
+          PCPILOT_DRY_RUN: "1"
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+
+      - name: Package and hash
+        run: |
+          name="pcpilot-$TAG-linux-amd64.deb"
+          cargo install cargo-deb --locked
+          cargo deb --no-build --output "$name"
+          sha256sum "$name" > "$name.sha256"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "pcpilot-$TAG-linux-amd64.deb" "pcpilot-$TAG-linux-amd64.deb.sha256" --repo "${{ github.repository }}"
+
+  # GitHub Packages has no registry for .deb or .exe files, so they go to its container registry as plain files
+  # (an OCI artifact): `oras pull ghcr.io/<owner>/pcpilot:<tag>`.
+  packages:
+    needs: [build, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: oras-project/setup-oras@v1
+
+      - name: Fetch what was just attached
+        run: gh release download "$TAG" --repo "${{ github.repository }}" --pattern "pcpilot-$TAG-windows-x64.exe*" --pattern "pcpilot-$TAG-linux-amd64.deb*" --dir dist
+
+      - name: Publish to GitHub Packages
+        working-directory: dist
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push "$image:$TAG" \
+            --artifact-type application/vnd.pcpilot.release \
+            --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.version=$TAG" \
+            --annotation "org.opencontainers.image.licenses=Apache-2.0" \
+            --annotation "org.opencontainers.image.description=PC Pilot for Windows and Ubuntu" \
+            pcpilot-*
+          oras tag "$image:$TAG" latest
+

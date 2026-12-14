@@ -3058,7 +3058,9 @@ dependencies = [
  "dirs",
  "eframe",
  "embed-resource",
+ "gtk",
  "image",
+ "libc",
  "libloading 0.8.9",
  "llama-cpp-2",
  "raw-window-handle",
@@ -3068,6 +3070,7 @@ dependencies = [
  "tray-icon",
  "ureq",
  "windows 0.101.0",
+ "winit",
 ]
 
 [[package]]
