@@ -585,8 +585,13 @@ impl App {
         app
     }
 
+    /// The model file is there, and did not fail to load.
     fn model_ok(&self) -> bool {
-        self.model_override.unwrap_or_else(|| self.prefs.model_file().exists())
+        self.model_override.unwrap_or_else(|| !self.model_failed() && self.prefs.model_file().exists())
+    }
+
+    fn model_failed(&self) -> bool {
+        self.llm.as_ref().is_some_and(|l| l.loaded.get() == Some(&false))
     }
 
     fn start_llm(&mut self) {
@@ -718,6 +723,9 @@ impl App {
     fn start_download(&mut self) {
         self.dl = Dl::Running { done: 0, total: download::SIZE, verifying: false };
         let (tx, ctx, dest) = (self.tx.clone(), self.ctx.clone(), self.prefs.model_file());
+        if dest.exists() && dest != self.dir.join("model.gguf") {
+            let _ = std::fs::rename(&dest, dest.with_extension("gguf.bad")); // a model the user picked themselves: not ours to overwrite
+        }
         std::thread::spawn(move || {
             let r = download::download(&dest, |d, t, v| {
                 let _ = tx.send(Ev::Progress(d, t, v));
@@ -737,7 +745,8 @@ impl App {
                 match r.result {
                     Ok(a) => self.on_action(conv, a),
                     Err(_) => {
-                        self.push(conv, Who::Bot, "Sorry, I didn't understand that. Try saying it a different way.", None);
+                        let say = if self.model_failed() { "I couldn't load my model. Choose Download model below, then ask me again." } else { "Sorry, I didn't understand that. Try saying it a different way." };
+                        self.push(conv, Who::Bot, say, None);
                         self.save();
                     }
                 }
@@ -748,6 +757,7 @@ impl App {
                 Ev::Progress(done, total, verifying) => self.dl = Dl::Running { done, total, verifying },
                 Ev::Downloaded(Ok(())) => {
                     self.dl = Dl::Idle;
+                    self.llm = None; // one that failed to load gets another go with the new file
                     self.start_llm();
                 }
                 Ev::Downloaded(Err(f)) => self.dl = Dl::Failed(f),
@@ -1272,14 +1282,16 @@ impl App {
         let p = self.pal;
         if self.too_old {
             (p.danger, "This PC is too old")
-        } else if !self.model_ok() {
-            (p.danger, "Model missing")
         } else if matches!(self.dl, Dl::Running { .. }) {
             (p.warn, "Downloading the model")
+        } else if self.model_failed() {
+            (p.danger, "Model didn't load")
+        } else if !self.model_ok() {
+            (p.danger, "Model missing")
+        } else if !self.fake && self.llm.as_ref().is_none_or(|l| l.loaded.get().is_none()) {
+            (p.warn, "Loading the model")
         } else if self.thinking.is_some() || self.busy > 0 {
             (p.warn, "Working on it")
-        } else if !self.fake && self.llm.is_none() {
-            (p.warn, "Loading the model")
         } else {
             (p.ok, "Model ready")
         }
@@ -1693,7 +1705,7 @@ impl App {
                 });
                 return;
             }
-            let wide = ui.available_width() > 460.0;
+            let (wide, failed) = (ui.available_width() > 460.0, self.model_failed());
             let button = |ui: &mut Ui, label: &str, acts: &mut Vec<Act>| {
                 if ui::button(ui, &p, label, ui::Kind::Primary, None).clicked() {
                     acts.push(Act::Download);
@@ -1702,8 +1714,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_max_width(if wide { ui.available_width() - 180.0 } else { ui.available_width() });
-                    ui::label(ui, RichText::new(if compact { "PC Pilot needs its model" } else { "Download the model" }).font(ui::semibold(16.0)).color(p.text));
-                    ui::label(ui, RichText::new("About 1.1 GB, kept on this PC. Internet is used once, to download the model.").size(13.0).color(p.text2));
+                    ui::label(ui, RichText::new(if failed { "PC Pilot couldn't load its model" } else if compact { "PC Pilot needs its model" } else { "Download the model" }).font(ui::semibold(16.0)).color(p.text));
+                    ui::label(ui, RichText::new(if failed { "Close some apps and start PC Pilot again, or download the model again (about 1.1 GB)." } else { "About 1.1 GB, kept on this PC. Internet is used once, to download the model." }).size(13.0).color(p.text2));
                 });
                 if wide {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match &self.dl {

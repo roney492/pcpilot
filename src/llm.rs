@@ -11,6 +11,7 @@ use llama_cpp_2::sampling::LlamaSampler;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, OnceLock};
 
 // ---------- prompt ----------
 
@@ -524,22 +525,30 @@ pub struct Reply {
 pub struct Llm {
     tx: Sender<Request>,
     pub rx: Receiver<Reply>,
+    /// Empty while the model loads, then whether it did.
+    pub loaded: Arc<OnceLock<bool>>,
 }
 
 impl Llm {
     pub fn spawn(path: PathBuf, notify: impl Fn() + Send + 'static) -> Llm {
         let (tx, req_rx) = channel::<Request>();
         let (res_tx, rx) = channel();
+        let loaded = Arc::new(OnceLock::new());
+        let done = loaded.clone();
         std::thread::spawn(move || {
             let engine = Engine::load(&path);
-            if let Err(e) = &engine {
-                log(&format!("model: {e}"));
-            }
-            let mut session = engine.as_ref().ok().and_then(|e| e.session().ok());
+            let mut session = match engine.as_ref().map_err(String::clone).and_then(Engine::session) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    log(&format!("model: {e}"));
+                    None
+                }
+            };
             if let (Ok(e), Some(s)) = (&engine, session.as_mut()) {
                 let _ = e.complete_in(s, ""); // warm the prompt cache before the first question
-                notify();
             }
+            let _ = done.set(session.is_some());
+            notify();
             for r in req_rx {
                 let result = match (&engine, session.as_mut()) {
                     (Ok(e), Some(s)) => e.ask_in(s, &r.text).map(|x| x.1),
@@ -553,7 +562,7 @@ impl Llm {
                 notify();
             }
         });
-        Llm { tx, rx }
+        Llm { tx, rx, loaded }
     }
 
     pub fn ask(&self, r: Request) {
@@ -879,6 +888,20 @@ mod tests {
         let ok = score(&engine, &mut s, HELDOUT, &mut |l| println!("{l}"));
         println!("held-out {}/{}", ok.iter().filter(|b| **b).count(), ok.len());
         assert!(ok.iter().all(|b| *b), "some held-out phrasings failed");
+    }
+
+    #[test]
+    fn a_model_that_cannot_load_says_so() {
+        let _lock = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let file = std::env::temp_dir().join(format!("pcpilot_bad_model_{}.gguf", std::process::id()));
+        std::fs::write(&file, b"not a model").unwrap();
+        let (tx, told) = channel();
+        let llm = Llm::spawn(file.clone(), move || { let _ = tx.send(()); });
+        told.recv_timeout(std::time::Duration::from_secs(30)).expect("the window is told, so the status light changes");
+        assert_eq!(llm.loaded.get(), Some(&false));
+        llm.ask(Request { id: 1, text: "open spotify".into() });
+        assert!(llm.rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().result.is_err());
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]
