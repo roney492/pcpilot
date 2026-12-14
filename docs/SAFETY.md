@@ -22,6 +22,9 @@ The model is a 1.5B network that sometimes picks the wrong action. The design as
 ## Guards in `llm.rs::guard` (all English word lists)
 
 - **Invented times.** `at` or `in_minutes` is dropped unless the request has a time word (a digit, am/pm, noon, tonight, "at", "later", "in an hour" ...). Why: "open the browser to bbc.com" came back with `at 00:00`.
+- **Written times.** A clock or delay spelled out in the request ("at 17:45", "in half an hour") replaces the model's reading of it (`when.rs`). A bare "at 9" keeps the model's am or pm. Two times, or wording it does not know, leave the model's answer. Why: "shut down at 17:45" came back as 19:45.
+- **Out of reach.** More than 24 hours ahead, a day that is not the one the time falls on, or a repeat ("every day") becomes `none` with a hint. Why: "restart in 48 hours" was cut to tomorrow, and "shut down on friday" lost its day.
+- **Anchored.** The request must hold a word for the action (`anchored`): a power word, the site's name, a volume word and the level, the topic of a system question. Otherwise `none`. Topic words allow one wrong letter. App names are left to `find_app`. Why: with no good answer the model picks the nearest tool: "brightness to 50" set the volume, "log off" asked to shut down, "what time is it" read out the crash history.
 - **Cancel wording.** If the request starts with a cancel phrase (after filler like "please") and has no "and", "then" or "but", the answer becomes `cancel`, even if the model said `none`. Why: the model answered "abort the shutdown" with a shutdown. "Don't forget to restart at 9" stays a restart.
 - **Reboot wording.** "reboot", "restart" or "start over" without shut, off or down turns a `shutdown` into `restart`.
 - **Destructive words.** delete, format, wipe, erase, uninstall, install, download, remove, destroy, email, mail, send, write and compose turn any other action into `none`.
@@ -42,4 +45,5 @@ The model is a 1.5B network that sometimes picks the wrong action. The design as
 - One request does one thing. "Open Spotify and then shut down" is not two actions.
 - close_app is a hard stop. The card says unsaved work is lost. The protected list is a short deny list by name, not an allow list.
 - Times are within 24 hours, and the PC must be on.
+- English only. The word lists are English, so a power or volume request in another language is refused. Before, "reinicia en diez minutos" (restart in ten minutes) lost its delay and offered a shutdown in 30 seconds.
 - Not tested: a clean PC, Windows 10, non-English requests. The exe is unsigned.

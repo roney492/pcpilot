@@ -246,7 +246,7 @@ fn fix_word(tok: &str) -> String {
 }
 
 /// Letters to insert, delete or change, with two neighbours swapped counting as one.
-fn edit_distance(a: &[u8], b: &[u8]) -> usize {
+pub fn edit_distance(a: &[u8], b: &[u8]) -> usize {
     let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;

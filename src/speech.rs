@@ -1,6 +1,6 @@
 //! Text from a speech recogniser, tidied for the parser. A recogniser writes "restart in ten minutes" or
 //! "shut down at four thirty p m"; the parser and its guards expect digits ("restart in 10 minutes", "at 4:30 pm").
-//! Only voice goes through here: what the user types is never changed.
+//! Voice text is replaced by the tidied text. Typed text is never changed: `when.rs` only reads the time from a tidied copy.
 
 const ONES: [&str; 20] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
@@ -8,7 +8,7 @@ const ONES: [&str; 20] = [
 const TENS: [(&str, u32); 8] = [("twenty", 20), ("thirty", 30), ("forty", 40), ("fifty", 50), ("sixty", 60), ("seventy", 70), ("eighty", 80), ("ninety", 90)];
 /// A number only counts as one when one of these sits next to it, so "open one note" and "kill the one" stay words.
 const UNITS: [&str; 12] = ["minute", "minutes", "min", "mins", "hour", "hours", "second", "seconds", "percent", "am", "pm", "o'clock"];
-const LEADS: [&str; 7] = ["at", "to", "in", "by", "around", "for", "level"];
+const LEADS: [&str; 8] = ["at", "past", "to", "in", "by", "around", "for", "level"];
 
 #[derive(Clone, Copy)]
 enum Num {
@@ -68,7 +68,9 @@ pub fn normalize_spoken(text: &str) -> String {
     let lowered = text.to_lowercase().replace('\u{2019}', "'");
     let mut words: Vec<String> = lowered
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\'' || c == ':')).replace('.', ""))
+        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\'' || c == ':')))
+        // "p.m." loses its dots; "1.5 hours" and "8.30pm" keep theirs, or they become 15 and 830
+        .map(|w| if w.starts_with(|c: char| c.is_ascii_digit()) { w.replace("a.m", "am").replace("p.m", "pm") } else { w.replace('.', "") })
         .filter(|w| !w.is_empty())
         .collect();
     // "a m" and "p m" (and "a.m.", which lost its dots above) after a number
@@ -156,6 +158,8 @@ mod tests {
             ("set the volume to forty five", "set the volume to 45"),
             ("volume fifty", "volume 50"),
             ("sleep in an hour", "sleep in an hour"),
+            ("shut down in 1.5 hours.", "shut down in 1.5 hours"), // not 15
+            ("shut down at 8.30 p.m.", "shut down at 8.30 pm"),
             ("turn it off at seven", "turn it off at 7"),
         ] {
             assert_eq!(normalize_spoken(said), want, "{said}");
