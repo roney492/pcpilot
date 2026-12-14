@@ -2,7 +2,7 @@
 //! It reads Windows' own event logs (Application and System), the same records the Reliability Monitor is built from: app
 //! crashes and hangs, blue screens, unexpected shutdowns, planned restarts, and disk and hardware errors. Read only, and it
 //! needs no administrator rights. Only names, codes and times leave the logs: no file paths, no user names.
-use crate::text;
+use crate::text::{list_words, times, when_words}; // shared with the Linux crash history (`linuxlog.rs`)
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -191,34 +191,6 @@ fn bugcheck_code(s: &str) -> Option<u32> {
 fn is_graphics_driver(module: &str) -> bool {
     let m = module.to_lowercase();
     ["nvwgf", "nvd3d", "nvlddm", "nvoglv", "atidxx", "atiumd", "amdxx", "amdvlk", "aticfx", "igd", "ig9icd", "ig75icd", "igc", "d3d", "dxgi", "opengl32", "vulkan"].iter().any(|p| m.starts_with(p))
-}
-
-// ---- saying when ----
-
-fn when_words(t: DateTime<Local>) -> String {
-    let (now, at) = (Local::now().naive_local(), t.naive_local());
-    let clock = text::fmt_time(at.time());
-    match (now.date() - at.date()).num_days() {
-        0 => format!("today at {clock}"),
-        1 => format!("yesterday at {clock}"),
-        _ => format!("on {} at {clock}", at.format("%A %-d %b")),
-    }
-}
-
-fn times(n: usize) -> String {
-    match n {
-        1 => "once".into(),
-        2 => "twice".into(),
-        n => format!("{n} times"),
-    }
-}
-
-fn list_words(items: &[String]) -> String {
-    match items.len() {
-        0 => String::new(),
-        1 => items[0].clone(),
-        k => format!("{} and {}", items[..k - 1].join(", "), items[k - 1]),
-    }
 }
 
 /// "chrome.exe" -> "chrome": the name the person knows it by.

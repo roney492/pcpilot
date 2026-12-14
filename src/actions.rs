@@ -312,7 +312,6 @@ fn not_here(a: &Action) -> Option<&'static str> {
     match a {
         Action::CloseApp { .. } => Some("Closing apps isn't available on Linux yet."),
         Action::SystemInfo { what: What::Network | What::TopNetwork, .. } => Some("Network questions aren't available on Linux yet."),
-        Action::SystemInfo { what: What::AppCrashes | What::SystemCrashes, .. } => Some("Crash history isn't available on Linux yet."),
         _ => None,
     }
 }
@@ -1374,9 +1373,13 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
             Ok((text, json!({"boot_time": iso, "uptime_seconds": up, "fast_startup": fast_startup_on()}), none()))
         }
         #[cfg(not(windows))]
-        What::Network | What::TopNetwork | What::AppCrashes | What::SystemCrashes => {
-            let _ = app; // `execute` has already refused these
-            Err(ExecErr::say("Sorry, I can't do that yet."))
+        What::Network | What::TopNetwork => {
+            Err(ExecErr::say("Sorry, I can't do that yet.")) // `execute` has already refused these
+        }
+        #[cfg(target_os = "linux")]
+        What::AppCrashes | What::SystemCrashes => {
+            let (text, data) = crate::linuxlog::report(what == What::SystemCrashes, app);
+            Ok((text, data, none()))
         }
         #[cfg(windows)]
         What::Network => {
@@ -1845,7 +1848,7 @@ mod tests {
     fn what_linux_cannot_do_yet_is_said_plainly_and_refused() {
         let (t, s, p) = (dt(13, 21, 40, 0), State::default(), Prefs::default());
         let info = |what| Action::SystemInfo { what, drive: None, count: None, app: None };
-        for a in [Action::CloseApp { app: "Files".into(), when: mins(5) }, info(What::Network), info(What::TopNetwork), info(What::AppCrashes), info(What::SystemCrashes)] {
+        for a in [Action::CloseApp { app: "Files".into(), when: mins(5) }, info(What::Network), info(What::TopNetwork)] {
             let Plan::Reply(m) = plan(a.clone(), &p, &s, t) else { panic!("{a:?} should be answered, not acted on") };
             assert!(m.ends_with("on Linux yet."), "{m}");
             let err = execute(&Job { action: a, fire_at: None, replace: false }, &p).err().expect("execute must refuse");

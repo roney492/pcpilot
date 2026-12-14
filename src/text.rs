@@ -1,5 +1,5 @@
 //! Every user-visible string is shaped here: sentence case, natural times, durations in words.
-use chrono::{NaiveDateTime, NaiveTime, Timelike};
+use chrono::{DateTime, Local, NaiveDateTime, NaiveTime, Timelike};
 
 pub fn capitalise_first(s: &str) -> String {
     let mut c = s.chars();
@@ -263,6 +263,35 @@ pub fn edit_distance(a: &[u8], b: &[u8]) -> usize {
         }
     }
     d[a.len()][b.len()]
+}
+
+/// "today at 9:30 AM", "yesterday at ...", "on Tuesday 10 Dec at ...": when something happened, for crash answers.
+pub fn when_words(t: DateTime<Local>) -> String {
+    let (now, at) = (Local::now().naive_local(), t.naive_local());
+    let clock = fmt_time(at.time());
+    match (now.date() - at.date()).num_days() {
+        0 => format!("today at {clock}"),
+        1 => format!("yesterday at {clock}"),
+        _ => format!("on {} at {clock}", at.format("%A %-d %b")),
+    }
+}
+
+/// "once", "twice", "5 times".
+pub fn times(n: usize) -> String {
+    match n {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{n} times"),
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+pub fn list_words(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        k => format!("{} and {}", items[..k - 1].join(", "), items[k - 1]),
+    }
 }
 
 #[cfg(test)]
