@@ -22,7 +22,7 @@ sha2 = "0.11.3"
 tray-icon = "0.28.0"
 ureq = "3.6.0"
 [target.'cfg(windows)'.dependencies]
-libloading = "0.8" # the voice pack: moonshine.dll is loaded at run time, not linked
+libloading = "0.9" # the voice pack: moonshine.dll is loaded at run time, not linked
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Globalization",

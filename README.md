@@ -7,7 +7,7 @@
 
 Ask it why your internet is slow, why an app crashed or why your PC restarted by itself, or tell it to open an app, change the volume or schedule a shutdown.
 
-Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet and crash questions and closing apps aren't there yet.
+Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet questions and closing apps aren't there yet.
 
 <p>
   <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
@@ -69,6 +69,8 @@ Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet and crash questions 
 | `why did Chrome crash?` | reads Windows' own crash records and says when it crashed, how often, in which file, and what that usually means |
 | `why did my PC restart by itself?` | finds unexpected shutdowns and blue screens in the last 30 days, with the stop code in plain words, and whether the disk or hardware logged errors |
 | `what crashed on my PC?` | lists the apps that crashed or froze recently, newest first |
+| `why did Firefox crash?` on Ubuntu | reads the system journal and Ubuntu's crash reports (`/var/crash`) and says what happened and what to try |
+| a Linux log pasted into the chat, or `where is the crash log on Ubuntu?` | explains a `dmesg`, `journalctl` or `/var/crash` paste (kernel panics, out-of-memory kills, crashes, disk and graphics errors), or says where to look; read on your PC, nothing is sent |
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
@@ -112,7 +114,7 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 
 ## Safe by design
 
-- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, your internet and Wi-Fi, and Windows' crash history). Nothing else exists. There is no way to ask it to delete, install or send anything.
+- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, your internet and Wi-Fi, and the crash history from Windows' event log or Ubuntu's journal). Nothing else exists. There is no way to ask it to delete, install or send anything.
 - **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
 - **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
@@ -138,7 +140,7 @@ You need Ubuntu 22.04 or later, 64-bit, a CPU with AVX2, and the same disk space
 2. Install it: `sudo apt install ./pcpilot-<version>-linux-amd64.deb`
 3. Open **PC Pilot** from the app grid, then download the model as on Windows.
 
-Not on Ubuntu yet: closing apps, the internet and Wi-Fi questions, crash history, the floating button and voice. Scheduled items run while you are signed in. On Wayland, PC Pilot runs through XWayland. The tray icon needs the AppIndicator extension, which Ubuntu has switched on by default.
+Not on Ubuntu yet: closing apps, the internet and Wi-Fi questions, the floating button and voice. Scheduled items run while you are signed in. On Wayland, PC Pilot runs through XWayland. The tray icon needs the AppIndicator extension, which Ubuntu has switched on by default.
 
 The release files are also on [GitHub Packages](https://github.com/roney492/pcpilot/pkgs/container/pcpilot): `oras pull ghcr.io/roney492/pcpilot:latest`.
 

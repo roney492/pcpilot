@@ -11,6 +11,7 @@ mod mic;
 mod crashes;
 #[cfg(target_os = "linux")]
 mod linux;
+mod linuxlog;
 #[cfg(windows)]
 mod netdiag;
 #[cfg(windows)]
@@ -304,6 +305,9 @@ fn run_cli(args: &Args) -> i32 {
     let Some(text) = args.val("--run").or(heard).map(tidy) else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
     if voice {
         let _ = HEARD.set(text.clone());
+    }
+    if let Some(t) = linuxlog::answer(&text) {
+        return emit(json_mode, json!({"ok": true, "action": {"action": "linux_log"}, "answer": t, "executed": false}), &t, 0);
     }
     let (_, action) = match parse_text(&text, &prefs) {
         Ok(x) => x,
@@ -723,8 +727,12 @@ impl App {
                 self.state.convs[i].title = text::title_from_message(t);
             }
         }
-        self.push(conv, Who::User, t, None);
-        if self.too_old && !self.fake {
+        // a pasted Linux log, or a question about Linux crash logs, is read here: the model never sees it (see linuxlog.rs)
+        let log = linuxlog::answer(t);
+        self.push(conv, Who::User, &if log.is_some() { linuxlog::shorten(t) } else { t.to_string() }, None);
+        if let Some(a) = log {
+            self.push(conv, Who::Bot, &a, None);
+        } else if self.too_old && !self.fake {
             self.push(conv, Who::Bot, "This PC is too old to run my model. It needs a processor from about 2013 or later.", None);
         } else if !self.fake && !self.model_ok() {
             self.push(conv, Who::Bot, "I need my model first. Choose Download model below, then ask me again.", None);
