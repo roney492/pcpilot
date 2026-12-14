@@ -20,6 +20,7 @@ mod voice;
 #[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 mod tray;
 mod ui;
+mod when;
 
 use actions::*;
 use eframe::egui::{self, *};

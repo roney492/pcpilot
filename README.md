@@ -208,7 +208,7 @@ Every push and pull request is also built and tested by [GitHub Actions](.github
 
 Early preview, built and tested on Windows 11. Ubuntu support is new.
 
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, GPU acceleration, recurring schedules.
+Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), it understands English only, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, GPU acceleration, recurring schedules.
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 

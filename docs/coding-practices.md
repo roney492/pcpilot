@@ -121,7 +121,7 @@ Derived from how `close_app` is wired. Search the code for `close_app` or `Close
 2. Grammar: a `G_*` constant and an `add(...)` line in `build_grammar`. Limit every field's characters and length.
 3. `plan()`: resolve the model's text against the real PC (installed apps, running programs) and refuse what does not resolve. Add the arms in `describe`, `short` and `none_message`, and decide `ask`.
 4. Execution: an arm in `run_now` (it is also what `--do` runs for scheduled actions). Honour `dry_run()`. Re-check anything dangerous here, since a scheduled run skips the planning step.
-5. `llm.rs`: a sentence in `SYSTEM`, examples in `SHOTS`, an arm in `without_invented_time`, and any `guard` rule that is needed. Add the keyword in `fake_parse`.
+5. `llm.rs`: a sentence in `SYSTEM`, examples in `SHOTS`, an arm in `anchored` (and in `Action::when_mut` if it can be timed), and any `guard` rule that is needed. Add the keyword in `fake_parse`.
 6. UI: a row in `ROWS` in `ui.rs` with an `Icon`, an arm in `pref_mut`, and the exception list in `tools_ui` if there is no confirm choice.
 7. Tests: prompts in `EVAL` and `HELDOUT`, an entry in `DISABLED` and `prefs_without`, and a case in the `disabled_tool_is_explained_and_refused` test. The harness files are sealed, so ask the owner to re-seal if `harness/cases.json` should change.
 8. Docs: the README's tool list and the Settings text.

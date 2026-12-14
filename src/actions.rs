@@ -138,6 +138,13 @@ impl Action {
             _ => None,
         }
     }
+    pub fn when_mut(&mut self) -> Option<&mut When> {
+        match self {
+            Action::Shutdown { when } | Action::Restart { when } | Action::Sleep { when } => Some(when),
+            Action::LaunchApp { when, .. } | Action::CloseApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
+            _ => None,
+        }
+    }
 }
 
 /// An action with its resolved time. This is what a confirm card or a pending item holds.
@@ -493,6 +500,9 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
 
 fn none_message(say: &str, p: &Prefs) -> String {
     let say = text::sanitize_say(say);
+    if [crate::llm::TOO_FAR, crate::llm::NO_LEVEL].contains(&say.as_str()) {
+        return say; // these already say what to type instead
+    }
     let mut can: Vec<&str> = vec![];
     if p.tools.power.enabled { can.push("turn off, restart or sleep your PC"); }
     match (p.tools.launch_app.enabled, p.tools.open_url.enabled) {
