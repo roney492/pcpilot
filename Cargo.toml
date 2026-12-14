@@ -1,6 +1,6 @@
 [package]
 name = "pcpilot"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 description = "A local copilot for Windows and Ubuntu: tell it to open apps, set the volume or schedule a shutdown, with a confirm card before anything changes. On Windows it can also say why the internet is slow or why something crashed."
 authors = ["Roney Dsilva"]

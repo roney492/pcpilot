@@ -7,7 +7,7 @@
 
 Ask it why your internet is slow, why an app crashed or why your PC restarted by itself, or tell it to open an app, change the volume or schedule a shutdown.
 
-Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet questions and closing apps aren't there yet.
+Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optional download). On Ubuntu, the internet questions and closing apps aren't there yet.
 
 <p>
   <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
@@ -70,6 +70,7 @@ Runs on **Windows** and **Ubuntu**. On Ubuntu, the internet questions and closin
 | `why did my PC restart by itself?` | finds unexpected shutdowns and blue screens in the last 30 days, with the stop code in plain words, and whether the disk or hardware logged errors |
 | `what crashed on my PC?` | lists the apps that crashed or froze recently, newest first |
 | `why did Firefox crash?` on Ubuntu | reads the system journal and Ubuntu's crash reports (`/var/crash`) and says what happened and what to try |
+| press **Speak** and say `restart in 30 minutes` (Windows, after you download the voice pack) | your words appear as you speak, then the usual confirm card; a spoken request always asks first |
 | a Linux log pasted into the chat, or `where is the crash log on Ubuntu?` | explains a `dmesg`, `journalctl` or `/var/crash` paste (kernel panics, out-of-memory kills, crashes, disk and graphics errors), or says where to look; read on your PC, nothing is sent |
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
@@ -120,7 +121,8 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 - **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
 - **No admin rights, ever.** If Windows shows an admin prompt, or Ubuntu asks for your password, it isn't from PC Pilot.
-- **Local.** The AI runs on your PC and what you type never leaves it. The internet is used once, to download the model, and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.
+- **Voice is optional and stays on your PC.** On Windows, **Speak** appears only after you download the voice pack and leave **Talk to PC Pilot** on. The microphone is open only while the listening bar is on screen; no audio is recorded or sent, and what you say becomes text in the chat like anything you type. A spoken request always shows the confirm card, even for a tool you set to *Do it without asking*.
+- **Local.** The AI runs on your PC and what you type or say never leaves it. The internet is used once to download the model, once more if you choose voice (the speech files, about 238 MB, from this project's GitHub releases, each checked against a fixed SHA-256), and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.
 
 ## Get started
 
@@ -131,6 +133,7 @@ You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit
 1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
 2. Double-click it. On first run, tick the things you want it to do.
 3. Click **Download model** (once, ~1 GB), then say what you want.
+4. Optional, to talk instead of type: open **Settings**, then **Model & data**, and click **Download voice pack** under Voice (once, about 238 MB). A **Speak** button then appears next to Send. Press it and talk; a pause ends what you said, **Discard** or Esc throws it away. English only.
 
 ### Ubuntu
 
@@ -210,7 +213,7 @@ Every push and pull request is also built and tested by [GitHub Actions](.github
 
 Early preview, built and tested on Windows 11. Ubuntu support is new.
 
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), it understands English only, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Not in this version: voice, screen reading, GPU acceleration, recurring schedules.
+Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), it understands English only, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Voice (Windows) is new in this version and English only; it was tested with recorded speech, so expect some rough edges with a real microphone. Not in this version: screen reading, GPU acceleration, recurring schedules.
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
@@ -218,7 +221,7 @@ Known limits: one request does one thing ("open Spotify and then shut down" is n
 
 Made by **Roney Dsilva**.
 
-Built with [egui](https://github.com/emilk/egui), [llama.cpp](https://github.com/ggml-org/llama.cpp) and the [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) model (Apache-2.0).
+Built with [egui](https://github.com/emilk/egui), [llama.cpp](https://github.com/ggml-org/llama.cpp) and the [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) model (Apache-2.0). The optional voice pack uses [Moonshine](https://github.com/moonshine-ai/moonshine) and [ONNX Runtime](https://github.com/microsoft/onnxruntime), both MIT licensed.
 
 ## License
 
