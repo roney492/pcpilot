@@ -4,7 +4,9 @@ use crate::text;
 use chrono::{Duration, Local, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(windows)]
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,16 +58,16 @@ pub fn now() -> NaiveDateTime {
 }
 
 /// Runs a program without a shell, a console window or model text on a command line.
-fn run(exe: &str, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run(exe: &str, args: &[&str]) -> Result<(), String> {
     if dry_run() {
         log(&format!("DRY RUN: {exe} {}", args.join(" ")));
         return Ok(());
     }
-    let out = Command::new(exe)
-        .args(args)
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd.output().map_err(|e| e.to_string())?;
     // explorer.exe reports exit code 1 even when it did what it was asked
     if out.status.success() || exe == "explorer.exe" {
         Ok(())
@@ -130,6 +132,13 @@ pub enum Action {
 
 impl Action {
     fn when(&self) -> Option<&When> {
+        match self {
+            Action::Shutdown { when } | Action::Restart { when } | Action::Sleep { when } => Some(when),
+            Action::LaunchApp { when, .. } | Action::CloseApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
+            _ => None,
+        }
+    }
+    pub fn when_mut(&mut self) -> Option<&mut When> {
         match self {
             Action::Shutdown { when } | Action::Restart { when } | Action::Sleep { when } => Some(when),
             Action::LaunchApp { when, .. } | Action::CloseApp { when, .. } | Action::OpenUrl { when, .. } | Action::SetVolume { when, .. } => Some(when),
@@ -287,7 +296,7 @@ impl Prefs {
             Action::Cancel | Action::Nothing { .. } => None,
         };
         let timed = a.when().is_some_and(|w| w.at.is_some() || w.in_minutes.is_some());
-        tool.or_else(|| (timed && !t.schedule.enabled).then_some("Scheduling is turned off in Settings."))
+        tool.or_else(|| not_here(a)).or_else(|| (timed && !t.schedule.enabled).then_some("Scheduling is turned off in Settings."))
     }
 
     pub fn allows(&self, a: &Action) -> bool {
@@ -296,6 +305,19 @@ impl Prefs {
 
     pub fn confirm_for(&self, a: &Action) -> Confirm {
         self.tool(a).map_or(Confirm::Allow, |t| t.confirm)
+    }
+}
+
+/// What this system cannot do yet, in words the user can read. The model and grammar are the same everywhere.
+fn not_here(a: &Action) -> Option<&'static str> {
+    if cfg!(windows) {
+        return None;
+    }
+    match a {
+        Action::CloseApp { .. } => Some("Closing apps isn't available on Linux yet."),
+        Action::SystemInfo { what: What::Network | What::TopNetwork, .. } => Some("Network questions aren't available on Linux yet."),
+        Action::SystemInfo { what: What::AppCrashes | What::SystemCrashes, .. } => Some("Crash history isn't available on Linux yet."),
+        _ => None,
     }
 }
 
@@ -369,7 +391,14 @@ pub fn resolve_when(now: NaiveDateTime, w: &When) -> Option<NaiveDateTime> {
 
 static APPS: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
+/// (name, .desktop file) from the desktop's app folders, cached.
+#[cfg(target_os = "linux")]
+pub fn start_apps() -> &'static Vec<(String, String)> {
+    APPS.get_or_init(crate::linux::installed_apps)
+}
+
 /// (name, AppID) from Get-StartApps, cached. A fixed command with no model text in it.
+#[cfg(windows)]
 pub fn start_apps() -> &'static Vec<(String, String)> {
     APPS.get_or_init(|| {
         let out = Command::new("powershell")
@@ -397,6 +426,13 @@ pub fn find_app(query: &str) -> Option<(String, String, bool)> {
         return None;
     }
     let apps = start_apps();
+    // "notepad" is Text Editor on Ubuntu, unless something really is called notepad
+    #[cfg(target_os = "linux")]
+    if let Some(other) = crate::linux::alias(&q).filter(|_| !apps.iter().any(|(n, _)| n.to_lowercase() == q)) {
+        if let Some((n, id)) = apps.iter().find(|(n, _)| n.to_lowercase() == other) {
+            return Some((n.clone(), id.clone(), false));
+        }
+    }
     let score = |name: &str| {
         let n = name.to_lowercase();
         if n == q { Some(0) } else if n.starts_with(&q) { Some(1) } else if n.contains(&q) { Some(2) } else { None }
@@ -441,7 +477,8 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
         Action::OpenUrl { url, .. } => format!("Open {}?", url_host(url).unwrap_or("this website")),
         Action::SetVolume { level, .. } => format!("Set the volume to {level}%?"),
         Action::SystemInfo { what, drive, .. } => match what {
-            What::Disk => format!("Check the {}: drive?", drive.as_deref().unwrap_or("C")),
+            What::Disk if cfg!(windows) => format!("Check the {}: drive?", drive.as_deref().unwrap_or("C")),
+            What::Disk => "Check the disk?".into(),
             What::Memory | What::TopMemory => "Check the memory?".into(),
             What::Battery => "Check the battery?".into(),
             What::BootTime => "Check when this PC started?".into(),
@@ -467,6 +504,9 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
 
 fn none_message(say: &str, p: &Prefs) -> String {
     let say = text::sanitize_say(say);
+    if [crate::llm::TOO_FAR, crate::llm::NO_LEVEL].contains(&say.as_str()) {
+        return say; // these already say what to type instead
+    }
     let mut can: Vec<&str> = vec![];
     if p.tools.power.enabled { can.push("turn off, restart or sleep your PC"); }
     match (p.tools.launch_app.enabled, p.tools.open_url.enabled) {
@@ -476,7 +516,7 @@ fn none_message(say: &str, p: &Prefs) -> String {
         _ => {}
     }
     if p.tools.volume.enabled { can.push("change the volume"); }
-    if p.tools.close_app.enabled { can.push("close running apps"); }
+    if p.tools.close_app.enabled && cfg!(windows) { can.push("close running apps"); }
     if p.tools.system_info.enabled { can.push("check things like disk space and memory"); }
     let can = match can.len() {
         0 => String::new(),
@@ -629,7 +669,8 @@ pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan
 /// whatever the tool's "do it without asking" setting says. Read-only questions are answered at once.
 pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime, from_voice: bool) -> Plan {
     if let Some(why) = prefs.why_off(&a) {
-        return Plan::Disabled(why.to_string());
+        // nothing in Settings would change what this system cannot do, so that is a plain answer
+        return if not_here(&a) == Some(why) { Plan::Reply(why.to_string()) } else { Plan::Disabled(why.to_string()) };
     }
     let mut exact = true;
     let mut action = a.clone();
@@ -643,6 +684,7 @@ pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime, fr
                 exact = ex;
             }
         },
+        #[cfg(windows)]
         Action::CloseApp { app, .. } => match find_running(app) {
             Err(why) => return Plan::Reply(why),
             Ok(r) => *app = r.base, // the real program name, so the card says what will stop
@@ -683,7 +725,8 @@ pub struct ExecErr {
 impl ExecErr {
     fn failed(detail: &str) -> ExecErr {
         log(&format!("action failed: {detail}"));
-        ExecErr { code: "action_failed", text: "Windows didn't allow that. It may be blocked by a setting on this PC, so try it from Windows or ask whoever manages this PC.".into() }
+        let (os, from) = if cfg!(windows) { ("Windows", "Windows") } else { ("Linux", "the system menu") };
+        ExecErr { code: "action_failed", text: format!("{os} didn't allow that. It may be blocked by a setting on this PC, so try it from {from} or ask whoever manages this PC.") }
     }
     fn say(text: impl Into<String>) -> ExecErr {
         ExecErr { code: "action_failed", text: text.into() }
@@ -716,12 +759,12 @@ pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
             Ok(Outcome { text, data, rows, is_answer: true, ..Default::default() })
         }
         (Action::Shutdown { .. } | Action::Restart { .. }, when) => {
-            let flag = if matches!(job.action, Action::Shutdown { .. }) { "/s" } else { "/r" };
+            let restart = matches!(job.action, Action::Restart { .. });
             let secs = when.map_or(30, |w| (w - t).num_seconds().clamp(1, 86_400));
             if job.replace {
-                let _ = run("shutdown", &["/a"]);
+                let _ = abort_power();
             }
-            run("shutdown", &[flag, "/t", &secs.to_string()]).map_err(|e| ExecErr::failed(&e))?;
+            schedule_power(restart, secs).map_err(|e| ExecErr::failed(&e))?;
             let fire_at = when.unwrap_or(t + Duration::seconds(secs));
             let text = match when {
                 Some(w) => scheduled(w),
@@ -743,41 +786,105 @@ pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
 fn run_now(a: &Action) -> Result<String, ExecErr> {
     match a {
         Action::Sleep { .. } => {
-            if dry_run() {
-                log("DRY RUN: SetSuspendState(sleep)");
-            } else {
-                // Not rundll32: that hibernates when hibernation is on.
-                unsafe { windows::Win32::System::Power::SetSuspendState(0, 0, 0) };
-            }
+            sleep().map_err(|e| ExecErr::failed(&e))?;
             Ok("Done. Putting this PC to sleep.".into())
         }
         Action::LaunchApp { app, .. } => {
             let (name, id, _) = find_app(app).ok_or_else(|| ExecErr::say(format!("I couldn't find an app called {} on this PC.", app.trim())))?;
-            run("explorer.exe", &[&format!("shell:AppsFolder\\{id}")]).map_err(|e| ExecErr::failed(&e))?;
+            open_app(&id).map_err(|e| ExecErr::failed(&e))?;
             Ok(format!("Done. Opening {name}."))
         }
+        #[cfg(windows)]
         Action::CloseApp { app, .. } => close_app(app, dry_run()),
         Action::OpenUrl { url, .. } => {
             let host = url_host(url).ok_or_else(|| ExecErr::say("I can only open web addresses that start with https://."))?;
-            run("explorer.exe", &[url]).map_err(|e| ExecErr::failed(&e))?;
+            open_link(url).map_err(|e| ExecErr::failed(&e))?;
             Ok(format!("Done. Opening {host}."))
         }
         Action::SetVolume { level, .. } => {
             let level = (*level).min(100);
-            if dry_run() {
-                log(&format!("DRY RUN: set volume {level}"));
-            } else {
-                volume(Some(level)).map_err(|e| ExecErr::failed(&e))?;
-            }
+            set_volume(level).map_err(|e| ExecErr::failed(&e))?;
             Ok(format!("Done. The volume is now {level}%."))
         }
         _ => Err(ExecErr::say("Sorry, I can't do that yet.")),
     }
 }
 
+// ---------- the verbs each system does its own way ----------
+
+#[cfg(windows)]
+fn schedule_power(restart: bool, secs: i64) -> Result<(), String> {
+    run("shutdown", &[if restart { "/r" } else { "/s" }, "/t", &secs.to_string()])
+}
+
+#[cfg(windows)]
+fn abort_power() -> Result<(), String> {
+    run("shutdown", &["/a"])
+}
+
+#[cfg(windows)]
+fn sleep() -> Result<(), String> {
+    if dry_run() {
+        log("DRY RUN: SetSuspendState(sleep)");
+    } else {
+        // Not rundll32: that hibernates when hibernation is on.
+        unsafe { windows::Win32::System::Power::SetSuspendState(0, 0, 0) };
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn open_app(id: &str) -> Result<(), String> {
+    run("explorer.exe", &[&format!("shell:AppsFolder\\{id}")])
+}
+
+#[cfg(windows)]
+fn open_link(url: &str) -> Result<(), String> {
+    run("explorer.exe", &[url])
+}
+
+#[cfg(windows)]
+fn set_volume(level: u8) -> Result<(), String> {
+    if dry_run() {
+        log(&format!("DRY RUN: set volume {level}"));
+        return Ok(());
+    }
+    volume(Some(level)).map(|_| ())
+}
+
+#[cfg(windows)]
+fn unschedule(id: u64) -> Result<(), String> {
+    run("schtasks", &["/delete", "/tn", &format!("pcpilot_{id}"), "/f"])
+}
+
+#[cfg(target_os = "linux")]
+use crate::linux::{abort_power, schedule_power, schedule_task, unschedule};
+
+#[cfg(target_os = "linux")]
+fn sleep() -> Result<(), String> {
+    run("systemctl", &["suspend"])
+}
+
+#[cfg(target_os = "linux")]
+fn open_app(desktop_file: &str) -> Result<(), String> {
+    crate::linux::hand_over("gio", &["launch", desktop_file])
+}
+
+// Not xdg-open: that is a shell script.
+#[cfg(target_os = "linux")]
+fn open_link(url: &str) -> Result<(), String> {
+    crate::linux::hand_over("gio", &["open", url])
+}
+
+#[cfg(target_os = "linux")]
+fn set_volume(level: u8) -> Result<(), String> {
+    run("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &format!("{level}%")])
+}
+
 /// A one-time Task Scheduler task that runs `pcpilot --do <id>` at `at`. Built from XML, not `/sc once`:
 /// that form cannot name a date without a locale-specific `/sd`, so "tomorrow" never fired. The XML also
 /// lifts the "only on AC power" default and deletes the task once it has expired. The user's own account, no elevation.
+#[cfg(windows)]
 fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut args = format!("--do {id}");
@@ -822,8 +929,8 @@ fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
 /// Stops one pending item (a shutdown countdown or a scheduled task).
 pub fn cancel_one(p: &Pending) {
     let r = match p.kind {
-        Kind::Shutdown => run("shutdown", &["/a"]),
-        Kind::Task => run("schtasks", &["/delete", "/tn", &format!("pcpilot_{}", p.id), "/f"]),
+        Kind::Shutdown => abort_power(),
+        Kind::Task => unschedule(p.id),
     };
     if let Err(e) = r {
         log(&format!("cancel: {e}"));
@@ -879,12 +986,12 @@ pub fn add_pending(state: &mut State, p: Pending) {
     }
     state.pending.push(p);
 }
-/// `pcpilot.exe --do <id>`: what Task Scheduler runs. Re-checks prefs, so a tool turned off later does nothing.
+/// `pcpilot.exe --do <id>`: what Task Scheduler (or the systemd timer) runs. Re-checks prefs, so a tool turned off later does nothing.
 pub fn do_pending(id: u64) -> Result<(), ExecErr> {
     let dir = data_dir();
     let prefs = Prefs::load(&dir);
     let mut st = State::load(&dir);
-    let _ = run("schtasks", &["/delete", "/tn", &format!("pcpilot_{id}"), "/f"]); // the task is spent, whatever happens next
+    let _ = unschedule(id); // the task is spent, whatever happens next
     let i = st.pending.iter().position(|p| p.id == id).ok_or_else(|| ExecErr::say("That task is no longer pending."))?;
     let p = st.pending.remove(i);
     st.save(&dir);
@@ -897,6 +1004,7 @@ pub fn do_pending(id: u64) -> Result<(), ExecErr> {
 // ---------- Windows: volume ----------
 
 /// Sets the master volume (0-100) and/or returns the current one.
+#[cfg(windows)]
 pub fn volume(set: Option<u8>) -> Result<u8, String> {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
@@ -920,6 +1028,7 @@ pub fn volume(set: Option<u8>) -> Result<u8, String> {
 // ---------- Windows: stopping a program ----------
 
 /// Programs Windows needs, and this app itself. Never stopped, whatever the model or a schedule says.
+#[cfg(windows)]
 const PROTECTED: &[&str] = &[
     "system", "system idle process", "registry", "memory compression", "memcompression", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
     "svchost", "fontdrvhost", "dwm", "explorer", "sihost", "ctfmon", "taskhostw", "runtimebroker", "searchhost", "searchindexer", "startmenuexperiencehost",
@@ -928,6 +1037,7 @@ const PROTECTED: &[&str] = &[
 ];
 
 /// What people say, to the program's real name.
+#[cfg(windows)]
 const ALIASES: &[(&str, &str)] = &[
     ("google chrome", "chrome"), ("microsoft edge", "msedge"), ("edge", "msedge"), ("vs code", "code"), ("vscode", "code"), ("visual studio code", "code"),
     ("word", "winword"), ("microsoft word", "winword"), ("powerpoint", "powerpnt"), ("microsoft powerpoint", "powerpnt"), ("microsoft excel", "excel"),
@@ -935,6 +1045,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("command prompt", "cmd"), ("task manager", "taskmgr"), ("windows explorer", "explorer"), ("file explorer", "explorer"), ("teams", "ms-teams"), ("microsoft teams", "ms-teams"),
 ];
 
+#[cfg(windows)]
 pub struct Running {
     /// The real program name, lower case, without ".exe".
     pub base: String,
@@ -942,10 +1053,12 @@ pub struct Running {
 }
 
 /// (process id, lower-case name without ".exe") for every process we can list.
+#[cfg(windows)]
 pub fn running_programs() -> Vec<(u32, String)> {
     processes()
 }
 
+#[cfg(windows)]
 fn processes() -> Vec<(u32, String)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
@@ -967,10 +1080,12 @@ fn processes() -> Vec<(u32, String)> {
 
 /// Which running program the user means. Err is a sentence to show. It runs when planning and again when stopping,
 /// so a scheduled close checks again, and a protected program is refused on both paths.
+#[cfg(windows)]
 pub fn find_running(query: &str) -> Result<Running, String> {
     resolve_running(query, &processes(), std::process::id())
 }
 
+#[cfg(windows)]
 fn resolve_running(query: &str, procs: &[(u32, String)], own_pid: u32) -> Result<Running, String> {
     let q = query.trim().to_lowercase();
     let q = q.strip_suffix(".exe").unwrap_or(&q).trim();
@@ -1008,6 +1123,7 @@ fn resolve_running(query: &str, procs: &[(u32, String)], own_pid: u32) -> Result
 }
 
 /// Stops every process of one program. TerminateProcess on ids we listed ourselves: no shell and no model text on a command line.
+#[cfg(windows)]
 fn close_app(app: &str, dry: bool) -> Result<String, ExecErr> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
@@ -1035,7 +1151,7 @@ fn close_app(app: &str, dry: bool) -> Result<String, ExecErr> {
     }
 }
 
-// ---------- Windows: read-only system information ----------
+// ---------- read-only system information ----------
 
 const FRIENDLY: &[(&str, &str)] = &[
     ("svchost", "Windows services"),
@@ -1062,6 +1178,13 @@ struct Mem {
     used: u64,
 }
 
+#[cfg(target_os = "linux")]
+fn memory() -> Result<Mem, ExecErr> {
+    let (total, used) = crate::linux::memory().ok_or_else(|| ExecErr::failed("cannot read /proc/meminfo"))?;
+    Ok(Mem { total, used })
+}
+
+#[cfg(windows)]
 fn memory() -> Result<Mem, ExecErr> {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
@@ -1069,14 +1192,19 @@ fn memory() -> Result<Mem, ExecErr> {
     Ok(Mem { total: m.ullTotalPhys, used: m.ullTotalPhys - m.ullAvailPhys })
 }
 
+#[cfg(target_os = "linux")]
+pub use crate::linux::memory_by_program;
+
 /// Working set per program name, biggest first. The Windows performance counters list every process
 /// (services and Memory Compression included) without admin rights; if they are unavailable, fall back to
 /// walking the processes and skipping the ones we cannot open.
+#[cfg(windows)]
 pub fn memory_by_program() -> Vec<Row> {
     let rows = counters_by_program();
     if rows.is_empty() { toolhelp_by_program() } else { rows }
 }
 
+#[cfg(windows)]
 fn counters_by_program() -> Vec<Row> {
     use windows::Win32::System::Performance::{PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW};
     use windows::core::w;
@@ -1113,6 +1241,7 @@ fn counters_by_program() -> Vec<Row> {
     rows
 }
 
+#[cfg(windows)]
 fn toolhelp_by_program() -> Vec<Row> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
@@ -1145,6 +1274,12 @@ fn toolhelp_by_program() -> Vec<Row> {
     rows
 }
 
+#[cfg(target_os = "linux")]
+fn fast_startup_on() -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn fast_startup_on() -> bool {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
     use windows::core::w;
@@ -1163,21 +1298,59 @@ fn fast_startup_on() -> bool {
     r.is_ok() && data == 1
 }
 
+/// (what to call it, its key in the JSON, bytes free, total bytes) of the drive asked about.
+#[cfg(windows)]
+fn disk(drive: Option<&str>) -> Result<(String, String, u64, u64), ExecErr> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+    let letter = drive.and_then(|d| d.chars().next()).filter(char::is_ascii_alphabetic).map_or('C', |c| c.to_ascii_uppercase());
+    let (mut free, mut total) = (0u64, 0u64);
+    let r = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(format!("{letter}:\\")), Some(&mut free), Some(&mut total), None) };
+    if r.is_err() || total == 0 {
+        return Err(ExecErr::say(format!("I couldn't find a {letter}: drive on this PC.")));
+    }
+    Ok((format!("{letter}: drive"), letter.to_string(), free, total))
+}
+
+/// Linux has no drive letters: the answer is about the disk with the user's files on it.
+#[cfg(target_os = "linux")]
+fn disk(_drive: Option<&str>) -> Result<(String, String, u64, u64), ExecErr> {
+    let home = dirs::home_dir().unwrap_or_else(|| "/".into());
+    let (free, total) = crate::linux::disk_space(&home).filter(|d| d.1 > 0).ok_or_else(|| ExecErr::say("I couldn't read this PC's disk."))?;
+    Ok(("main disk".into(), "/".into(), free, total))
+}
+
+/// (percent, charging, plugged in); None without a battery.
+#[cfg(windows)]
+fn battery() -> Result<Option<(u8, bool, bool)>, ExecErr> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s) }.map_err(|e| ExecErr::failed(&e.to_string()))?;
+    let none = s.BatteryFlag == 128 || s.BatteryLifePercent == 255;
+    Ok((!none).then(|| (s.BatteryLifePercent, s.BatteryFlag & 8 != 0, s.ACLineStatus == 1)))
+}
+
+#[cfg(target_os = "linux")]
+fn battery() -> Result<Option<(u8, bool, bool)>, ExecErr> {
+    Ok(crate::linux::battery())
+}
+
+#[cfg(windows)]
+fn uptime_secs() -> i64 {
+    (unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000) as i64
+}
+
+#[cfg(target_os = "linux")]
+use crate::linux::uptime_secs;
+
 fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<&str>) -> Result<(String, Value, Vec<Row>), ExecErr> {
     let none = Vec::new;
     match what {
         What::Disk => {
-            use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-            use windows::core::HSTRING;
-            let letter = drive.and_then(|d| d.chars().next()).filter(char::is_ascii_alphabetic).map_or('C', |c| c.to_ascii_uppercase());
-            let (mut free, mut total) = (0u64, 0u64);
-            let r = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(format!("{letter}:\\")), Some(&mut free), Some(&mut total), None) };
-            if r.is_err() || total == 0 {
-                return Err(ExecErr::say(format!("I couldn't find a {letter}: drive on this PC.")));
-            }
+            let (name, key, free, total) = disk(drive)?;
             let pct = text::pct(total - free, total);
-            let text = format!("Your {letter}: drive is {pct}% full. {} free out of {}.", text::fmt_gb(free, false), text::fmt_gb(total, false));
-            Ok((text, json!({"drive": letter.to_string(), "total_bytes": total, "free_bytes": free, "used_percent": pct}), none()))
+            let text = format!("Your {name} is {pct}% full. {} free out of {}.", text::fmt_gb(free, false), text::fmt_gb(total, false));
+            Ok((text, json!({"drive": key, "total_bytes": total, "free_bytes": free, "used_percent": pct}), none()))
         }
         What::Memory => {
             let m = memory()?;
@@ -1186,18 +1359,14 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
             Ok((text, json!({"total_bytes": m.total, "used_bytes": m.used, "percent": pct}), none()))
         }
         What::Battery => {
-            use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-            let mut s = SYSTEM_POWER_STATUS::default();
-            unsafe { GetSystemPowerStatus(&mut s) }.map_err(|e| ExecErr::failed(&e.to_string()))?;
-            if s.BatteryFlag == 128 || s.BatteryLifePercent == 255 {
+            let Some((pct, charging, plugged)) = battery()? else {
                 return Ok(("This PC has no battery.".into(), json!({"present": false}), none()));
-            }
-            let (pct, charging, plugged) = (s.BatteryLifePercent, s.BatteryFlag & 8 != 0, s.ACLineStatus == 1);
+            };
             let state = if charging { "charging" } else if plugged { "plugged in" } else { "not charging" };
             Ok((format!("Battery is at {pct}% and {state}."), json!({"present": true, "percent": pct, "charging": charging, "plugged_in": plugged}), none()))
         }
         What::BootTime => {
-            let up = (unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000) as i64;
+            let up = uptime_secs();
             let t = Local::now();
             let boot = (t - Duration::seconds(up)).naive_local();
             let when = text::inline_when(&text::when_phrase(now(), boot));
@@ -1208,14 +1377,22 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
             let iso = (t - Duration::seconds(up)).format("%Y-%m-%dT%H:%M:%S%:z").to_string();
             Ok((text, json!({"boot_time": iso, "uptime_seconds": up, "fast_startup": fast_startup_on()}), none()))
         }
+        #[cfg(not(windows))]
+        What::Network | What::TopNetwork | What::AppCrashes | What::SystemCrashes => {
+            let _ = app; // `execute` has already refused these
+            Err(ExecErr::say("Sorry, I can't do that yet."))
+        }
+        #[cfg(windows)]
         What::Network => {
             let (text, data) = crate::netdiag::diagnose();
             Ok((text, data, none()))
         }
+        #[cfg(windows)]
         What::TopNetwork => {
             let (text, data) = crate::netdiag::top_apps(count);
             Ok((text, data, none()))
         }
+        #[cfg(windows)]
         What::AppCrashes | What::SystemCrashes => {
             let scope = if what == What::AppCrashes { crate::crashes::Scope::Apps } else { crate::crashes::Scope::Pc };
             let (text, data) = crate::crashes::report(scope, app);
@@ -1506,7 +1683,8 @@ mod tests {
     #[test]
     fn read_only_answers_are_real() {
         let disk = system_info(What::Disk, Some("C"), None, None).ok().unwrap();
-        assert!(disk.0.starts_with("Your C: drive is "), "{}", disk.0);
+        let start = if cfg!(windows) { "Your C: drive is " } else { "Your main disk is " };
+        assert!(disk.0.starts_with(start), "{}", disk.0);
         let err = system_info(What::Disk, Some("Q"), None, None).err();
         if let Some(e) = err {
             assert_eq!(e.text, "I couldn't find a Q: drive on this PC.");
@@ -1538,6 +1716,7 @@ mod tests {
     }
 
     /// Run on purpose: `cargo test volume_roundtrip -- --ignored`. Changes the volume through execute(), then puts it back.
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn volume_roundtrip() {
@@ -1549,6 +1728,7 @@ mod tests {
         assert_eq!(volume(None).unwrap(), target);
         assert_eq!(volume(Some(before)).unwrap(), before); // restored
     }
+    #[cfg(windows)]
     /// The one allowed real power check: schedule a shutdown in an hour, then cancel it at once.
     #[test]
     #[ignore]
@@ -1574,10 +1754,12 @@ mod tests {
         assert!(run("shutdown", &["/a"]).is_err(), "nothing should be left to abort"); // /a fails when no shutdown is pending
     }
 
+    #[cfg(windows)]
     fn procs(list: &[(u32, &str)]) -> Vec<(u32, String)> {
         list.iter().map(|(p, n)| (*p, n.to_string())).collect()
     }
 
+    #[cfg(windows)]
     #[test]
     fn close_app_finds_the_program_and_refuses_the_ones_windows_needs() {
         let ps = procs(&[(4, "system"), (10, "chrome"), (11, "chrome"), (12, "spotify"), (13, "explorer"), (14, "svchost"), (15, "msedge"), (16, "msedgewebview2"), (17, "pcpilot"), (18, "notepad"), (19, "notepad++")]);
@@ -1602,6 +1784,7 @@ mod tests {
         assert!(resolve_running("pcpilot2", &procs(&[(5, "pcpilot2")]), 5).is_err());
     }
 
+    #[cfg(windows)]
     /// A real program of our own (a copy of cmd.exe with a made-up name, kept waiting on its input) is stopped, and nothing else is.
     #[test]
     fn close_app_stops_only_the_named_program() {
@@ -1659,6 +1842,19 @@ mod tests {
         assert!(asks(&p, Action::Shutdown { when: When::default() }, true));
         // a question is read-only: no card to confirm
         assert!(!asks(&p, Action::SystemInfo { what: What::Memory, drive: None, count: None, app: None }, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_linux_cannot_do_yet_is_said_plainly_and_refused() {
+        let (t, s, p) = (dt(13, 21, 40, 0), State::default(), Prefs::default());
+        let info = |what| Action::SystemInfo { what, drive: None, count: None, app: None };
+        for a in [Action::CloseApp { app: "Files".into(), when: mins(5) }, info(What::Network), info(What::TopNetwork), info(What::AppCrashes), info(What::SystemCrashes)] {
+            let Plan::Reply(m) = plan(a.clone(), &p, &s, t) else { panic!("{a:?} should be answered, not acted on") };
+            assert!(m.ends_with("on Linux yet."), "{m}");
+            let err = execute(&Job { action: a, fire_at: None, replace: false }, &p).err().expect("execute must refuse");
+            assert_eq!(err.text, m);
+        }
     }
 
     #[test]

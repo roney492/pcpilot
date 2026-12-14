@@ -2,18 +2,33 @@
 #![allow(deprecated)]
 //! PC Pilot (pcpilot): type what you want your PC to do. A small local model turns it into a whitelisted action.
 mod actions;
+mod autostart;
 mod download;
 mod llm;
+#[cfg(windows)]
 mod mic;
+#[cfg(windows)]
 mod crashes;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod netdiag;
+#[cfg(windows)]
 mod pill;
 mod speech;
 mod text;
+#[cfg(windows)]
 mod voice;
+#[cfg(windows)]
 mod voicepack;
+#[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 mod tray;
 mod ui;
+mod when;
+#[cfg(not(windows))]
+mod voice_off;
+#[cfg(not(windows))]
+use voice_off::{voice, voicepack};
 
 use actions::*;
 use eframe::egui::{self, *};
@@ -39,6 +54,7 @@ impl Args {
 }
 
 /// A GUI-subsystem exe has no console. Borrow the parent's, so `--run` prints into PowerShell.
+#[cfg(windows)]
 fn attach_console() {
     use windows::Win32::Foundation::GENERIC_WRITE;
     use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_WRITE, OPEN_EXISTING};
@@ -64,6 +80,7 @@ fn main() {
         unsafe { std::env::set_var("PCPILOT_DATA_DIR", d) }; // set before any thread starts
     }
     let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--download-voice", "--voice-pack", "--help"].iter().any(|f| args.flag(f));
+    #[cfg(windows)]
     if cli {
         attach_console();
     }
@@ -74,12 +91,12 @@ fn main() {
         // --hover/--press/--focus <label> render that button settled in that state (one label at a time)
         let (h, p, f) = (args.val("--hover"), args.val("--press"), args.val("--focus"));
         let force = h.clone().or(p.clone()).or(f.clone()).map(|label| ui::Force { label, hover: h.is_some() || p.is_some(), press: p.is_some(), focus: f.is_some() });
-        return gui(Some(Shot { path: args.val("--screenshot").unwrap_or_default(), scene: args.val("--scene"), dark, size, scale, force }));
+        return gui(Some(Shot { path: args.val("--screenshot").unwrap_or_default(), scene: args.val("--scene"), dark, size, scale, force }), false);
     }
     if cli {
         std::process::exit(run_cli(&args));
     }
-    gui(None);
+    gui(None, args.flag(autostart::FLAG));
 }
 
 const HELP: &str = "pcpilot --parse \"<text>\" [--json]\n\
@@ -93,6 +110,7 @@ pcpilot --voice-pack --json   (what the voice pack is made of, and whether it is
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
+pcpilot --autostart   (what the sign-in entry runs: the window starts hidden in the tray)\n\
 pcpilot --screenshot out.png [--scene NAME] [--theme dark|light] [--size 980x680] [--scale 1.25]\n\
         [--hover|--press|--focus yes|cancel|start|...]\n\
   scenes: firstrun firstrun_bottom history chat confirm pending download settings empty memory\n\
@@ -231,10 +249,16 @@ fn run_cli(args: &Args) -> i32 {
     if args.flag("--parse") && args.val("--parse").is_none() {
         return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --parse \"open Spotify\"", 2);
     }
+    #[cfg(not(windows))]
+    if args.flag("--transcribe") || args.flag("--hear") || args.flag("--voice-pack") || args.flag("--download-voice") {
+        return fail(json_mode, "voice_error", "Voice isn't available on Linux yet.", 5);
+    }
+    #[cfg(windows)]
     if args.flag("--voice-pack") {
         let items: Vec<Value> = voicepack::ITEMS.iter().map(|i| json!({"name": i.name, "url": voicepack::url(i), "size": i.size, "sha256": i.sha256})).collect();
         return emit(json_mode, json!({"ok": true, "installed": voicepack::installed(), "total": voicepack::total(), "items": items}), &format!("{} files, {} MB, {}", items.len(), voicepack::total() / 1_048_576, if voicepack::installed() { "installed" } else { "not installed" }), 0);
     }
+    #[cfg(windows)]
     if args.flag("--download-voice") {
         let mut last = 101;
         let r = voicepack::install(|done, total, verifying| {
@@ -249,6 +273,7 @@ fn run_cli(args: &Args) -> i32 {
             Err(f) => fail(json_mode, "download_failed", f.message(), 5),
         };
     }
+    #[cfg(windows)]
     if let Some(wav) = args.val("--transcribe") {
         return match voice::transcribe_file(&wav) {
             Ok(h) => emit(json_mode, json!({"ok": true, "text": h.text, "partials": h.partials, "audio_s": h.audio_s, "load_ms": h.load_ms as u64, "process_s": h.process_s}), &h.text, 0),
@@ -256,6 +281,9 @@ fn run_cli(args: &Args) -> i32 {
         };
     }
     // --hear: a recording stands in for the microphone: what it says is run as a spoken request
+    #[cfg(not(windows))]
+    let heard: Option<String> = None;
+    #[cfg(windows)]
     let heard = match args.val("--hear").map(|w| voice::transcribe_file(&w)) {
         Some(Ok(h)) => Some(h.text),
         Some(Err(e)) => return fail(json_mode, "voice_error", &e, 5),
@@ -348,18 +376,25 @@ struct Shot {
 /// Set by a scripted test scene that failed, so the process exits non-zero.
 static EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-fn gui(shot: Option<Shot>) {
+fn gui(shot: Option<Shot>, at_sign_in: bool) {
     if shot.is_none() && tray::another_is_running(&data_dir()) {
         return; // it came forward instead
     }
     let size = shot.as_ref().map_or((980.0, 680.0), |s| s.size);
-    let viewport = ViewportBuilder::default().with_title(ui::WINDOW_TITLE).with_inner_size([size.0, size.1]).with_min_inner_size([720.0, 520.0]).with_icon(window_icon());
+    let viewport = ViewportBuilder::default().with_app_id("pcpilot").with_title(ui::WINDOW_TITLE).with_inner_size([size.0, size.1]).with_min_inner_size([720.0, 520.0]).with_icon(window_icon());
     let mut opts = eframe::NativeOptions { viewport, ..Default::default() };
     if shot.is_some() {
         // a window nobody is looking at is throttled by vsync; screenshots should not wait for it
         opts.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     }
-    if let Err(e) = eframe::run_native(ui::WINDOW_TITLE, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot))))) {
+    // Wayland lets no app hide or place its own window, which the tray needs, so ask for X11 (XWayland) when it is there.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+        opts.event_loop_builder = Some(Box::new(|b| {
+            winit::platform::x11::EventLoopBuilderExtX11::with_x11(b);
+        }));
+    }
+    if let Err(e) = eframe::run_native(ui::WINDOW_TITLE, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot, at_sign_in))))) {
         log(&format!("window: {e}"));
     }
     let code = EXIT.load(std::sync::atomic::Ordering::Relaxed);
@@ -378,6 +413,14 @@ enum Screen {
     FirstRun,
     Chat,
     Settings,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SettingsTab {
+    Permissions,
+    Appearance,
+    Startup,
+    ModelData,
 }
 
 enum Dl {
@@ -401,6 +444,7 @@ enum Act {
     No(u64, u64),
     CancelPending(u64),
     OpenSettings,
+    SettingsTab(SettingsTab),
     Suggest(String),
     Select(u64),
     Delete(u64),
@@ -458,7 +502,9 @@ struct App {
     tray: Option<tray::Tray>,
     quitting: bool,
     /// The floating button: what it shares with its window, and whether its window exists.
+    #[cfg(windows)]
     pill: std::sync::Arc<pill::Shared>,
+    #[cfg(windows)]
     pill_on: bool,
     /// The voice pack download (Settings).
     vdl: Dl,
@@ -468,10 +514,16 @@ struct App {
     /// The next request came from speech: it always asks before it changes anything.
     voice_next: bool,
     voice_req: Option<u64>,
+    /// Whether PC Pilot starts at sign-in, as last read or set.
+    autostart: bool,
+    /// Started by the sign-in entry: frames left until the window goes to the tray (0: it stays).
+    hide_in: u8,
+    /// Which Settings tab is open. Not saved: Settings always opens on Permissions.
+    settings_tab: SettingsTab,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, shot: Option<Shot>) -> App {
+    fn new(cc: &eframe::CreationContext<'_>, shot: Option<Shot>, at_sign_in: bool) -> App {
         let ctx = cc.egui_ctx.clone();
         if let Some(rs) = &cc.wgpu_render_state {
             let i = rs.adapter.get_info();
@@ -520,16 +572,27 @@ impl App {
             ctx: ctx.clone(),
             tray: None,
             quitting: false,
+            #[cfg(windows)]
             pill: Default::default(),
+            #[cfg(windows)]
             pill_on: false,
             vdl: Dl::Idle,
             listener: None,
             heard: String::new(),
             voice_next: false,
             voice_req: None,
+            autostart: false,
+            hide_in: 0,
+            settings_tab: SettingsTab::Permissions,
         };
         if app.persist {
             app.tray = tray::start(&ctx, app.prefs.button); // no tray icon for screenshot scenes
+            app.autostart = autostart::is_on();
+        }
+        // Hide only when there is a way back and nothing to set up. The first frame shows the window whatever we ask,
+        // so hiding waits for the second.
+        if at_sign_in && app.tray.is_some() && app.prefs.first_run_done {
+            app.hide_in = 2;
         }
         if !app.prefs.first_run_done {
             app.screen = Screen::FirstRun;
@@ -569,8 +632,13 @@ impl App {
         app
     }
 
+    /// The model file is there, and did not fail to load.
     fn model_ok(&self) -> bool {
-        self.model_override.unwrap_or_else(|| self.prefs.model_file().exists())
+        self.model_override.unwrap_or_else(|| !self.model_failed() && self.prefs.model_file().exists())
+    }
+
+    fn model_failed(&self) -> bool {
+        self.llm.as_ref().is_some_and(|l| l.loaded.get() == Some(&false))
     }
 
     fn start_llm(&mut self) {
@@ -716,6 +784,9 @@ impl App {
     fn start_download(&mut self) {
         self.dl = Dl::Running { done: 0, total: download::SIZE, verifying: false };
         let (tx, ctx, dest) = (self.tx.clone(), self.ctx.clone(), self.prefs.model_file());
+        if dest.exists() && dest != self.dir.join("model.gguf") {
+            let _ = std::fs::rename(&dest, dest.with_extension("gguf.bad")); // a model the user picked themselves: not ours to overwrite
+        }
         std::thread::spawn(move || {
             let r = download::download(&dest, |d, t, v| {
                 let _ = tx.send(Ev::Progress(d, t, v));
@@ -794,7 +865,8 @@ impl App {
                 match r.result {
                     Ok(a) => self.on_action(conv, a, voice),
                     Err(_) => {
-                        self.push(conv, Who::Bot, "Sorry, I didn't understand that. Try saying it a different way.", None);
+                        let say = if self.model_failed() { "I couldn't load my model. Choose Download model below, then ask me again." } else { "Sorry, I didn't understand that. Try saying it a different way." };
+                        self.push(conv, Who::Bot, say, None);
                         self.save();
                     }
                 }
@@ -805,6 +877,7 @@ impl App {
                 Ev::Progress(done, total, verifying) => self.dl = Dl::Running { done, total, verifying },
                 Ev::Downloaded(Ok(())) => {
                     self.dl = Dl::Idle;
+                    self.llm = None; // one that failed to load gets another go with the new file
                     self.start_llm();
                 }
                 Ev::Downloaded(Err(f)) => self.dl = Dl::Failed(f),
@@ -875,7 +948,14 @@ impl App {
                 }
             }
             Act::CancelPending(id) => cancel_pending(&mut self.state, id),
-            Act::OpenSettings => self.screen = Screen::Settings,
+            Act::OpenSettings => {
+                self.screen = Screen::Settings;
+                self.settings_tab = SettingsTab::Permissions;
+            }
+            Act::SettingsTab(t) => {
+                self.settings_tab = t;
+                self.confirm_reset = false; // leaving Model & data: don't let a hidden confirm card resurface later
+            }
             Act::Suggest(t) => {
                 self.input = t;
                 self.focus_input = true;
@@ -1200,6 +1280,17 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut Ui, frame: &mut eframe::Frame) {
         let t_start = std::time::Instant::now();
         let ctx = root.ctx().clone();
+        #[cfg(not(windows))]
+        let _ = frame; // only Windows needs the window's handle
+        if self.hide_in > 0 {
+            self.hide_in -= 1;
+            if self.hide_in == 0 {
+                tray::hide_own();
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        #[cfg(windows)]
         if tray::main_window() == 0 {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(RawWindowHandle::Win32(w)) = frame.window_handle().map(|h| h.as_raw()) {
@@ -1211,10 +1302,12 @@ impl eframe::App for App {
             match cmd {
                 tray::Cmd::Quit => {
                     self.quitting = true;
+                    #[cfg(windows)]
                     self.close_pill();
                     self.tray = None; // takes the icon out of the tray
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
+                #[cfg(windows)]
                 tray::Cmd::Button => {
                     self.prefs.button = !self.prefs.button;
                     self.save_prefs();
@@ -1228,6 +1321,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose); // the X hides the window; the tray keeps PC Pilot running
             tray::hide_own();
         }
+        #[cfg(windows)]
         self.pill_update(&ctx);
         ui::track_keyboard(&ctx);
         if self.bar_dark != Some(self.pal.dark) && ui::style_title_bar(&self.pal) {
@@ -1275,6 +1369,7 @@ impl eframe::App for App {
 }
 impl App {
     /// Keeps the floating button in step with the settings. When it is on screen is decided by its own thread.
+    #[cfg(windows)]
     fn pill_update(&mut self, ctx: &Context) {
         use std::sync::atomic::Ordering::Relaxed;
         if pill::take_hide() && self.prefs.button {
@@ -1302,6 +1397,7 @@ impl App {
     }
 
     /// Stops showing the button and remembers where the user left it.
+    #[cfg(windows)]
     fn close_pill(&mut self) {
         if !self.pill_on {
             return;
@@ -1321,14 +1417,16 @@ impl App {
         let p = self.pal;
         if self.too_old {
             (p.danger, "This PC is too old")
-        } else if !self.model_ok() {
-            (p.danger, "Model missing")
         } else if matches!(self.dl, Dl::Running { .. }) {
             (p.warn, "Downloading the model")
+        } else if self.model_failed() {
+            (p.danger, "Model didn't load")
+        } else if !self.model_ok() {
+            (p.danger, "Model missing")
+        } else if !self.fake && self.llm.as_ref().is_none_or(|l| l.loaded.get().is_none()) {
+            (p.warn, "Loading the model")
         } else if self.thinking.is_some() || self.busy > 0 {
             (p.warn, "Working on it")
-        } else if !self.fake && self.llm.is_none() {
-            (p.warn, "Loading the model")
         } else {
             (p.ok, "Model ready")
         }
@@ -1856,7 +1954,7 @@ impl App {
                 });
                 return;
             }
-            let wide = ui.available_width() > 460.0;
+            let (wide, failed) = (ui.available_width() > 460.0, self.model_failed());
             let button = |ui: &mut Ui, label: &str, acts: &mut Vec<Act>| {
                 if ui::button(ui, &p, label, ui::Kind::Primary, None).clicked() {
                     acts.push(Act::Download);
@@ -1865,8 +1963,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_max_width(if wide { ui.available_width() - 180.0 } else { ui.available_width() });
-                    ui::label(ui, RichText::new(if compact { "PC Pilot needs its model" } else { "Download the model" }).font(ui::semibold(16.0)).color(p.text));
-                    ui::label(ui, RichText::new("About 1.1 GB, kept on this PC. Internet is used once, to download the model.").size(13.0).color(p.text2));
+                    ui::label(ui, RichText::new(if failed { "PC Pilot couldn't load its model" } else if compact { "PC Pilot needs its model" } else { "Download the model" }).font(ui::semibold(16.0)).color(p.text));
+                    ui::label(ui, RichText::new(if failed { "Close some apps and start PC Pilot again, or download the model again (about 1.1 GB)." } else { "About 1.1 GB, kept on this PC. Internet is used once, to download the model." }).size(13.0).color(p.text2));
                 });
                 if wide {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match &self.dl {
@@ -1909,7 +2007,8 @@ impl App {
                         if !ready {
                             ui::label(ui, RichText::new("Download the model first, then press Start.").size(12.5).color(p.warn));
                         }
-                        ui::label(ui, RichText::new("PC Pilot never asks for administrator rights. If Windows shows an admin prompt, it is not from PC Pilot.").size(12.0).color(p.muted));
+                        let promise = if cfg!(windows) { "PC Pilot never asks for administrator rights. If Windows shows an admin prompt, it is not from PC Pilot." } else { "PC Pilot never asks for your password. If you are asked for one, it is not from PC Pilot." };
+                        ui::label(ui, RichText::new(promise).size(12.0).color(p.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(ready, |ui| {
@@ -1960,67 +2059,106 @@ impl App {
                 ui::label(ui, RichText::new("Settings").font(ui::semibold(18.0)).color(p.text));
             });
         });
+        Panel::top("stabs").show_separator_line(false).frame(Frame::new().fill(p.header).inner_margin(Margin::symmetric(16, 10)).stroke(Stroke::new(1.0, p.border))).show(ui, |ui| {
+            ui::centered(ui, 680.0, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (t, name) in [
+                        (SettingsTab::Permissions, "Permissions"),
+                        (SettingsTab::Appearance, "Appearance"),
+                        (SettingsTab::Startup, "Startup"),
+                        (SettingsTab::ModelData, "Model & data"),
+                    ] {
+                        let kind = if self.settings_tab == t { ui::Kind::Primary } else { ui::Kind::Outline };
+                        if ui::button(ui, &p, name, kind, None).clicked() {
+                            acts.push(Act::SettingsTab(t));
+                        }
+                    }
+                });
+            });
+        });
         CentralPanel::default().frame(Frame::new().fill(p.panel).inner_margin(Margin::symmetric(20, 0))).show(ui, |ui| {
             ui::scroll_with_fade(ui, &p, false, |ui| {
                 ui::centered(ui, 680.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
-                    ui.add_space(20.0);
-                    ui::label(ui, ui::section("What PC Pilot may do", &p));
-                    if ui::tools_ui(ui, &p, &mut self.prefs) {
-                        cancel_disabled(&mut self.state, &self.prefs);
-                        self.save_prefs();
-                        self.save();
-                    }
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Appearance", &p));
-                    ui.horizontal(|ui| {
-                        for (t, name) in [(ThemePref::System, "System"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")] {
-                            let kind = if self.prefs.theme == t { ui::Kind::Primary } else { ui::Kind::Outline };
-                            if ui::button(ui, &p, name, kind, None).clicked() {
-                                acts.push(Act::Theme(t));
+                    ui.add_space(14.0);
+                    match self.settings_tab {
+                        SettingsTab::Permissions => {
+                            ui::label(ui, ui::section("What PC Pilot may do", &p));
+                            if ui::tools_ui(ui, &p, &mut self.prefs) {
+                                cancel_disabled(&mut self.state, &self.prefs);
+                                self.save_prefs();
+                                self.save();
                             }
                         }
-                    });
-                    ui.add_space(6.0);
-                    let mut on = self.prefs.button;
-                    if ui::floating_row(ui, &p, &mut on) {
-                        self.prefs.button = on;
-                        self.save_prefs();
-                        if let Some(t) = &self.tray {
-                            t.set_button(on);
-                        }
-                    }
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Voice", &p));
-                    self.voice_card(ui, acts);
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Model", &p));
-                    self.model_card(ui, acts, false);
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Your data", &p));
-                    ui::label(ui, ui::caption("Neither button deletes the model.", &p));
-                    ui.horizontal(|ui| {
-                        if ui::button(ui, &p, "Clear history", ui::Kind::Outline, Some(ui::Icon::Trash)).clicked() {
-                            acts.push(Act::ClearHistory);
-                        }
-                        if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
-                            acts.push(Act::AskReset);
-                        }
-                    });
-                    if self.confirm_reset {
-                        ui::card(ui, &p, p.danger, p.card, true, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui::label(ui, RichText::new("Reset PC Pilot?").font(ui::semibold(17.0)).color(p.text));
-                            ui::label(ui, ui::second("This cancels everything pending and shows the first-run screen again. Your conversations stay.", &p));
+                        SettingsTab::Appearance => {
+                            ui::label(ui, ui::section("Appearance", &p));
                             ui.horizontal(|ui| {
-                                if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
-                                    acts.push(Act::Reset(true));
-                                }
-                                if ui::button(ui, &p, "Cancel", ui::Kind::Outline, None).clicked() {
-                                    acts.push(Act::Reset(false));
+                                for (t, name) in [(ThemePref::System, "System"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")] {
+                                    let kind = if self.prefs.theme == t { ui::Kind::Primary } else { ui::Kind::Outline };
+                                    if ui::button(ui, &p, name, kind, None).clicked() {
+                                        acts.push(Act::Theme(t));
+                                    }
                                 }
                             });
-                        });
+                        }
+                        SettingsTab::Startup => {
+                            ui::label(ui, ui::section("Startup", &p));
+                            #[cfg(windows)]
+                            {
+                                let mut on = self.prefs.button;
+                                if ui::switch_row(ui, &p, &mut on, "Floating button", "A small button over your other windows. Click it to open PC Pilot, drag it to move it.") {
+                                    self.prefs.button = on;
+                                    self.save_prefs();
+                                    if let Some(t) = &self.tray {
+                                        t.set_button(on);
+                                    }
+                                }
+                                ui.add_space(6.0);
+                            }
+                            let mut on = self.autostart;
+                            if ui::switch_row(ui, &p, &mut on, "Start PC Pilot when I sign in", "It starts out of the way in the tray, ready when you want it.") {
+                                match autostart::set(on) {
+                                    Ok(()) => self.autostart = on,
+                                    Err(e) => log(&format!("start at sign-in: {e}")),
+                                }
+                            }
+                        }
+                        SettingsTab::ModelData => {
+                            ui::label(ui, ui::section("Model", &p));
+                            self.model_card(ui, acts, false);
+                            ui.add_space(10.0);
+                            #[cfg(windows)]
+                            {
+                                ui::label(ui, ui::section("Voice", &p));
+                                self.voice_card(ui, acts);
+                                ui.add_space(10.0);
+                            }
+                            ui::label(ui, ui::section("Your data", &p));
+                            ui::label(ui, ui::caption("Neither button deletes the model.", &p));
+                            ui.horizontal(|ui| {
+                                if ui::button(ui, &p, "Clear history", ui::Kind::Outline, Some(ui::Icon::Trash)).clicked() {
+                                    acts.push(Act::ClearHistory);
+                                }
+                                if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
+                                    acts.push(Act::AskReset);
+                                }
+                            });
+                            if self.confirm_reset {
+                                ui::card(ui, &p, p.danger, p.card, true, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui::label(ui, RichText::new("Reset PC Pilot?").font(ui::semibold(17.0)).color(p.text));
+                                    ui::label(ui, ui::second("This cancels everything pending and shows the first-run screen again. Your conversations stay.", &p));
+                                    ui.horizontal(|ui| {
+                                        if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
+                                            acts.push(Act::Reset(true));
+                                        }
+                                        if ui::button(ui, &p, "Cancel", ui::Kind::Outline, None).clicked() {
+                                            acts.push(Act::Reset(false));
+                                        }
+                                    });
+                                });
+                            }
+                        }
                     }
                     ui.add_space(28.0);
                 });

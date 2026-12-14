@@ -6,9 +6,14 @@ Read this when you change how a request becomes an action, add or change an acti
 
 - `main.rs`: the command line (`run_cli`, also the test surface), the eframe `App` (screens FirstRun, Chat, Settings), thread plumbing, screenshot scenes.
 - `llm.rs`: one worker thread owns llama.cpp. Holds the prompt (`SYSTEM`, `SHOTS`), `Engine`, `guard()`, `fake_parse`, and the eval sets `EVAL`, `HELDOUT`, `DISABLED`.
+- `when.rs`: reads a time that is written in the request, and notices one that 24 hours cannot reach. Used by `guard()`.
 - `actions.rs`: the `Action` whitelist, `Prefs`, `build_grammar`, `plan()`, `execute()` (the only code that changes the PC), scheduling, pending items, `State`, close-app and system-info code, most unit tests.
 - `text.rs`: shapes every user-visible string (capitals, Windows time format, durations, sizes with 1 GB = 1024^3).
 - `ui.rs`: palettes, fonts, icons, brand mark, custom widgets, the tool rows (see UI.md). `tray.rs`: tray icon, single instance. `pill.rs`: the floating button. `netdiag.rs`: the network questions. `crashes.rs`: the crash history. `voice.rs`: speech to text from an optional voice pack (see VOICE.md; `--transcribe`, `--hear`). `download.rs`: the one model download (see BUILD.md).
+
+## Windows and Linux
+
+Shared code holds the logic; each system call has a `#[cfg(windows)]` and a `#[cfg(target_os = "linux")]` version side by side. `linux.rs` and `tray_linux.rs` hold the larger Linux parts. `netdiag.rs`, `crashes.rs`, `pill.rs` and `voice.rs` are Windows only. The prompt, grammar and model are the same: `not_here()` in `actions.rs` says what Linux cannot do yet, and `plan` and `execute` both check it. See [LINUX.md](LINUX.md).
 
 ## From text to action
 
@@ -90,7 +95,7 @@ Folder: `%LOCALAPPDATA%\pcpilot`, or `PCPILOT_DATA_DIR` / `--data-dir`. Files ar
 
 `llm.rs`
 6. A line in `SYSTEM` and several `SHOTS`, including synonyms ("kill chrome").
-7. `without_invented_time`, and `guard` if new wording rules are needed; they may only move toward the safer reading.
+7. `Action::when_mut` if it can be timed, an arm in `anchored`, and `guard` if new wording rules are needed; they may only move toward the safer reading.
 8. A `fake_parse` branch, so tests work without a model.
 9. `EVAL` (append after the first 30: the core score is `take(30)`), `HELDOUT` (phrasings not in `SHOTS`), `DISABLED`, and the `prefs_without` arm.
 

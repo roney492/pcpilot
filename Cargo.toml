@@ -1,8 +1,8 @@
 [package]
 name = "pcpilot"
-version = "0.4.1"
+version = "0.5.1"
 edition = "2024"
-description = "A copilot for Windows that works locally: ask why the internet is slow or why an app or the PC crashed, or tell it to open apps, set the volume or schedule a shutdown, with a confirm card before anything changes."
+description = "A local copilot for Windows and Ubuntu: tell it to open apps, set the volume or schedule a shutdown, with a confirm card before anything changes. On Windows it can also say why the internet is slow or why something crashed."
 authors = ["Roney Dsilva"]
 license = "Apache-2.0"
 repository = "https://github.com/roney492/pcpilot"
@@ -21,6 +21,7 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 tray-icon = "0.28.0"
 ureq = "3.6.0"
+[target.'cfg(windows)'.dependencies]
 libloading = "0.8" # the voice pack: moonshine.dll is loaded at run time, not linked
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
@@ -55,9 +56,28 @@ windows = { version = "0.101.0", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# All three were already in the tree through eframe and tray-icon.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19" # tray-icon needs a GTK main loop on the thread that makes the icon
+libc = "0.2" # statvfs, for free disk space
+winit = { version = "0.30", default-features = false, features = ["x11"] } # to ask for X11 under Wayland
+
 [build-dependencies]
 embed-resource = "3"
 
 [profile.release]
 strip = true
 lto = "thin"
+
+# `cargo deb` builds the Ubuntu package (docs/BUILD.md).
+[package.metadata.deb]
+# $auto finds linked libraries only; the window, tray and launchers load or run the rest at run time.
+depends = "$auto, libayatana-appindicator3-1, libxkbcommon-x11-0, libx11-6, libxcursor1, libxi6, libxrandr2, libgl1, libegl1, libvulkan1, libglib2.0-bin, pulseaudio-utils"
+section = "utils"
+extended-description = "Type what you want your PC to do. A small model on this PC turns it into one action from a fixed list, shows a confirm card, and only then acts."
+assets = [
+    ["target/release/pcpilot", "usr/bin/", "755"],
+    ["res/pcpilot.desktop", "usr/share/applications/", "644"],
+    ["res/icon-128.png", "usr/share/icons/hicolor/128x128/apps/pcpilot.png", "644"],
+    ["README.md", "usr/share/doc/pcpilot/", "644"],
+]

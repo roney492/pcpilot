@@ -37,6 +37,12 @@ impl Fail {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    crate::linux::disk_space(dir).map(|d| d.0)
+}
+
+#[cfg(windows)]
 pub fn free_space(dir: &Path) -> Option<u64> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::core::HSTRING;

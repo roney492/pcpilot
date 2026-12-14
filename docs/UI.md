@@ -44,6 +44,16 @@ A monitor with pilot wings (three feathers a side), on the accent gradient tile,
 - Scenes use a fixed evening (21:40) and sample data, so "Tomorrow at 04:00, in 6 hours 20 minutes" stays the same.
 - Tracked: the 980x680 scenes and `buttons_states.png` in `screenshots/`. The 720x520 files, `frames_*` and focus, hover and press shots are gitignored. The README embeds five of them. By file time they predate the new mark: regenerate them before the next release.
 
+## Settings: tabs
+
+`settings()` (`main.rs`) shows a `SettingsTab` row (Permissions, Appearance, Startup, Model & data) in its own top panel, under the Back/Settings header; `Act::SettingsTab` switches it and clears any open "Reset PC Pilot?" card. It always opens on Permissions. The floating button switch (Windows only) lives under Startup, next to sign-in, not Appearance.
+
+### Settings: Startup
+
+"Start PC Pilot when I sign in" (`autostart.rs`, a `ui::switch_row`). Off by default. The switch shows what the system will really do: it is off if the entry points at another copy of the exe or was disabled outside the app. At sign-in the app gets `--autostart` and goes to the tray on its second frame (the first frame always shows the window); it stays on screen if first run is not finished or there is no tray.
+
 ## Hide and show (winit gotcha)
+
+This section is about Windows. On Linux, `tray_linux.rs` uses `ViewportCommand::Visible` for both.
 
 Hide with Win32 `ShowWindow(SW_HIDE)` (`tray::hide_own`), show with `SW_SHOW`, `SW_RESTORE` and `SetForegroundWindow` (`tray::raise`). Do not use egui's `ViewportCommand::Visible(false)`: winit remembers its own visible flag, so after a window is shown through Win32 the next `Visible(false)` is ignored. The X button sends `CancelClose` and hides; only the tray's Quit sets `quitting` and closes.

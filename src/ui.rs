@@ -100,7 +100,27 @@ impl Pal {
     }
 }
 
+/// GNOME's dark style. Asking runs `gsettings`, so a thread does that and the frames only read its answer.
+#[cfg(target_os = "linux")]
+pub fn system_is_light() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static LIGHT: AtomicBool = AtomicBool::new(false);
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    let read = || crate::linux::gsetting("color-scheme").is_some_and(|v| v != "prefer-dark"); // no GNOME: dark
+    WATCH.call_once(move || {
+        LIGHT.store(read(), Relaxed);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                LIGHT.store(read(), Relaxed);
+            }
+        });
+    });
+    LIGHT.load(Relaxed)
+}
+
 /// Windows "app mode": true when the user prefers light apps.
+#[cfg(windows)]
 pub fn system_is_light() -> bool {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     use windows::core::w;
@@ -121,7 +141,14 @@ pub fn system_is_light() -> bool {
 
 pub const WINDOW_TITLE: &str = "PC Pilot";
 
+/// The window manager draws the title bar on Linux.
+#[cfg(target_os = "linux")]
+pub fn style_title_bar(_: &Pal) -> bool {
+    true
+}
+
 /// Dark or light title bar (and its colour) to match the theme. Best effort: needs Windows 11 for the colours.
+#[cfg(windows)]
 pub fn style_title_bar(p: &Pal) -> bool {
     use windows::Win32::Foundation::COLORREF;
     use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -928,7 +955,15 @@ pub fn thinking_dots(ui: &mut Ui, p: &Pal) {
 
 // ---------- background motion ----------
 
+/// GNOME's "animations" switch. When it is off, nothing here moves by itself.
+#[cfg(target_os = "linux")]
+pub fn motion_ok() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| crate::linux::gsetting("enable-animations").is_none_or(|v| v != "false"))
+}
+
 /// Windows' own "Show animations in Windows" switch. When it is off, nothing here moves by itself.
+#[cfg(windows)]
 pub fn motion_ok() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
@@ -1033,8 +1068,8 @@ pub fn typed(ui: &mut Ui, p: &Pal, text: &str, k: f32) -> Response {
     resp
 }
 
-/// The "Floating button" row in Settings. True when the switch was changed.
-pub fn floating_row(ui: &mut Ui, p: &Pal, on: &mut bool) -> bool {
+/// A Settings row with one switch: the floating button, and starting at sign-in. True when the switch was changed.
+pub fn switch_row(ui: &mut Ui, p: &Pal, on: &mut bool, title: &str, line: &str) -> bool {
     let mut changed = false;
     card_m(ui, p, if *on { p.border } else { p.border.gamma_multiply(0.6) }, p.card, p.dark, 12, |ui| {
         ui.set_width(ui.available_width());
@@ -1045,11 +1080,11 @@ pub fn floating_row(ui: &mut Ui, p: &Pal, on: &mut bool) -> bool {
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - 70.0).max(120.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
-                label(ui, RichText::new("Floating button").font(semibold(15.0)).color(p.text));
-                label(ui, RichText::new("A small button over your other windows. Click it to open PC Pilot, drag it to move it.").size(12.5).color(p.text2));
+                label(ui, RichText::new(title).font(semibold(15.0)).color(p.text));
+                label(ui, RichText::new(line).size(12.5).color(p.text2));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                changed = toggle(ui, p, on, "Floating button").changed();
+                changed = toggle(ui, p, on, title).changed();
             });
         });
     });
@@ -1133,7 +1168,9 @@ fn pref_mut<'a>(p: &'a mut Prefs, key: &str) -> &'a mut crate::actions::ToolPref
 /// The same rows on the first-run screen and in Settings. True when something changed.
 pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
     let mut changed = false;
-    for (ic, name, line, key) in ROWS {
+    // closing apps is not on Linux yet, so there is no switch for it
+    for (ic, name, line, key) in ROWS.iter().filter(|r| cfg!(windows) || r.3 != "close_app") {
+        let line = if !cfg!(windows) && *key == "system_info" { "Check things like disk space, memory and battery. It only reads information, it never changes anything." } else { *line };
         let tp = pref_mut(prefs, key);
         let enabled = tp.enabled;
         let border = if enabled { p.border } else { p.border.gamma_multiply(0.6) };
@@ -1166,7 +1203,7 @@ pub fn tools_ui(ui: &mut Ui, p: &Pal, prefs: &mut Prefs) -> bool {
                     ui.set_width(text_w);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     label(ui, RichText::new(*name).font(semibold(15.0)).color(p.text));
-                    label(ui, RichText::new(*line).size(12.5).color(p.text2));
+                    label(ui, RichText::new(line).size(12.5).color(p.text2));
                     if narrow {
                         ui.horizontal(|ui| controls(ui, tp, &mut changed));
                     }
