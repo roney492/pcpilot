@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PC Pilot: a copilot for Windows that works locally</title>
+<title>PC Pilot: a copilot for Windows and Ubuntu that works locally</title>
 <meta name="description" content="Tell your PC what to do, in plain words. Ask why your internet is slow or why an app crashed, or have it open apps, set the volume and schedule a shutdown. A small AI that runs on your own PC. Free and open source.">
 <meta name="theme-color" content="#0b1222">
 <meta name="color-scheme" content="dark">
@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="canonical" href="https://roney492.github.io/pcpilot/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="PC Pilot: a copilot for Windows that works locally">
+<meta property="og:title" content="PC Pilot: a copilot for Windows and Ubuntu that works locally">
 <meta property="og:description" content="Tell your PC what to do, in plain words. A small AI on your own PC. Free and open source.">
 <meta property="og:url" content="https://roney492.github.io/pcpilot/">
 <meta property="og:image" content="https://roney492.github.io/pcpilot/og.png">
@@ -66,6 +66,7 @@ h1{font-size:clamp(38px,6vw,66px);line-height:1.04;letter-spacing:-.02em;margin:
 .dl-meta{margin:12px 0 0;color:var(--muted);font-size:15px;min-height:1.6em}
 .dl-meta b{color:var(--text);font-weight:600}
 .notice{display:none;margin:14px 0 0;padding:12px 16px;border:1px solid #6b5420;background:rgba(255,176,32,.09);color:#ffd88a;border-radius:12px;font-size:15px}
+.dl-alt{margin:8px 0 0;font-size:15px}
 .trust{display:flex;flex-wrap:wrap;gap:10px 18px;margin:26px 0 0;padding:0;list-style:none;color:var(--muted);font-size:15px}
 .trust li::before{content:"✓";color:var(--green);font-weight:800;margin-right:8px}
 
@@ -154,7 +155,7 @@ footer .sep{margin:0 10px;opacity:.5}
     <div>
       <span class="pill"><i></i>Early preview · free and open source</span>
       <h1>Tell your PC what to do, <span class="grad">in plain words.</span></h1>
-      <p class="lead">PC Pilot is a copilot for Windows that works locally. Ask why your internet is slow or why an app crashed, or tell it to open an app, change the volume or schedule a shutdown. A small AI on your own PC does it, and it always asks first.</p>
+      <p class="lead">PC Pilot is a copilot for Windows and Ubuntu that works locally. Ask why your internet is slow or why an app crashed, or tell it to open an app, change the volume or schedule a shutdown. A small AI on your own PC does it, and it always asks first.</p>
       <div class="cta">
         <a class="btn main dl" id="dl" href="https://github.com/roney492/pcpilot/releases">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16"/></svg>
@@ -163,7 +164,8 @@ footer .sep{margin:0 10px;opacity:.5}
         <a class="btn ghost" href="https://github.com/roney492/pcpilot">View on GitHub</a>
       </div>
       <p class="dl-meta" id="dl-meta" aria-live="polite">One small file. No installer, no account.</p>
-      <p class="notice" id="notice" role="note">PC Pilot is made for Windows. You can still download it here and copy it to your Windows PC.</p>
+      <p class="dl-alt"><a id="dl-alt" href="https://github.com/roney492/pcpilot/releases">Also available for <span class="dl-alt-label">Ubuntu</span></a></p>
+      <p class="notice" id="notice" role="note">PC Pilot is made for Windows and Ubuntu. You can still download it here and copy it to the right PC.</p>
       <ul class="trust">
         <li>No account</li><li>No telemetry</li><li>Asks before it acts</li><li>Free, Apache 2.0</li>
       </ul>
@@ -201,7 +203,7 @@ footer .sep{margin:0 10px;opacity:.5}
       <p class="sub">It is one file. There is nothing to install.</p>
     </div>
     <ol class="steps">
-      <li><h3>Download</h3><p>Press the button below. You get a single file called <code>pcpilot.exe</code>.</p></li>
+      <li><h3>Download</h3><p>Press the button below for your system: <code>pcpilot.exe</code> on Windows, or a <code>.deb</code> on Ubuntu.</p></li>
       <li><h3>Double-click it</h3><p>The first time, tick the things you want PC Pilot to be allowed to do. You can change this later in Settings.</p></li>
       <li><h3>Get its brain, once</h3><p>Click <b>Download model</b> (about 1 GB, one time only). Then say what you want.</p></li>
     </ol>
@@ -213,7 +215,7 @@ footer .sep{margin:0 10px;opacity:.5}
     </div>
     <div class="callout"><b>If Windows says "Windows protected your PC":</b> that notice can appear the first time you run a new program. Choose <b>More info</b>, then <b>Run anyway</b>. Every release shows the file's SHA-256, so you can check you have the real one.</div>
     <ul class="needs">
-      <li><b>Windows</b>, 64-bit</li>
+      <li><b>Windows</b> or <b>Ubuntu 22.04+</b>, 64-bit</li>
       <li><b>CPU</b> from 2013 or newer (AVX2)</li>
       <li><b>1.2 GB</b> free disk for the model</li>
       <li><b>About 2 GB</b> of memory while it runs</li>
@@ -264,7 +266,7 @@ footer .sep{margin:0 10px;opacity:.5}
     <details><summary>What is the model download?</summary><div class="a"><p>The AI itself is a small file of about 1 GB. PC Pilot downloads it once, the first time you ask, and keeps it on your PC. After that it runs on your own computer.</p></div></details>
     <details><summary>Does it send my data anywhere?</summary><div class="a"><p>What you type stays on your PC. The internet is used to download the model, and when you ask about your connection, when PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.</p></div></details>
     <details><summary>Can it do something I did not ask for?</summary><div class="a"><p>No. It can only pick from a short list of things (power, open and close apps, open websites, volume, do it later, and read-only system questions), and every change asks you first. There is no way to ask it to delete, install or send anything.</p></div></details>
-    <details><summary>How do I remove it?</summary><div class="a"><p>Right-click its icon in the system tray (or its floating button) and choose <b>Quit PC Pilot</b>, then delete <code>pcpilot.exe</code>. To remove its chat history and the model as well, delete the folder <code>%LOCALAPPDATA%\pcpilot</code>.</p></div></details>
+    <details><summary>How do I remove it?</summary><div class="a"><p>Right-click its icon in the system tray (or its floating button) and choose <b>Quit PC Pilot</b>, then delete <code>pcpilot.exe</code>. To remove its chat history and the model as well, delete the folder <code>%LOCALAPPDATA%\pcpilot</code>.</p><p>On Ubuntu: <code>sudo apt remove pcpilot</code>, then delete <code>~/.local/share/pcpilot</code> to remove its chat history and the model too.</p></div></details>
     <details><summary>Where can I report a problem or see how it works?</summary><div class="a"><p>On <a href="https://github.com/roney492/pcpilot">GitHub</a>. You can read all of the code there, and open an issue if something is not right.</p></div></details>
   </div>
 </section>
@@ -296,22 +298,36 @@ footer .sep{margin:0 10px;opacity:.5}
 </footer>
 
 <script>
-// The download buttons point at the newest release's pcpilot.exe. GitHub's "latest" link skips pre-releases, so ask its API
-// for the list instead. If that fails (offline, rate limit) the buttons keep their plain link to the Releases page.
+// The download buttons point at the newest release's build for this OS (the Windows exe, or the Ubuntu .deb), and the
+// small link below offers the other one. GitHub's "latest" link skips pre-releases, so ask its API for the list
+// instead. If that fails (offline, rate limit) the buttons keep their plain link to the Releases page.
 (function () {
   var REPO = "roney492/pcpilot";
-  if (!/Windows/i.test(navigator.userAgent)) document.getElementById("notice").style.display = "block";
+  var ua = navigator.userAgent, isWin = /Windows/i.test(ua), isLinux = !isWin && /Linux/i.test(ua) && !/Android/i.test(ua);
+  if (!isWin && !isLinux) document.getElementById("notice").style.display = "block";
+  var mine = isWin ? { suffix: "-windows-x64.exe", label: "Download for Windows", other: "Ubuntu" } : { suffix: "-linux-amd64.deb", label: "Download for Ubuntu", other: "Windows" };
+  document.querySelectorAll(".dl-alt-label").forEach(function (s) { s.textContent = mine.other; });
   fetch("https://api.github.com/repos/" + REPO + "/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } })
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (list) {
       var rel = list.filter(function (r) { return !r.draft; })[0];
-      var exe = rel && rel.assets.filter(function (a) { return a.name === "pcpilot.exe"; })[0];
-      if (!exe) return;
-      var mb = (exe.size / 1048576).toFixed(1), day = new Date(rel.published_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+      if (!rel) return;
+      var find = function (suffix) { return rel.assets.filter(function (a) { return a.name.endsWith(suffix); })[0]; };
+      var asset = find(mine.suffix), alt = find(isWin ? "-linux-amd64.deb" : "-windows-x64.exe");
+      var main = asset || alt; // if this OS has no build in this release, fall back to the other one
+      if (!main) return;
+      var label = main === asset ? mine.label : "Download for " + mine.other;
+      var mb = (main.size / 1048576).toFixed(1), day = new Date(rel.published_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
       var note = "<b>" + rel.tag_name + "</b>" + (rel.prerelease ? " (early preview)" : "") + " · " + mb + " MB · " + day + " · <a href=\"" + rel.html_url + "\">release notes and SHA-256</a>";
-      document.querySelectorAll("a.dl").forEach(function (a) { a.href = exe.browser_download_url; a.setAttribute("download", ""); });
+      document.querySelectorAll("a.dl").forEach(function (a) { a.href = main.browser_download_url; a.setAttribute("download", ""); });
+      document.querySelectorAll(".dl-label").forEach(function (s) { s.textContent = label; });
       document.getElementById("dl-meta").innerHTML = note;
       document.querySelectorAll(".dl-meta2").forEach(function (p) { p.innerHTML = note; });
+      var altLink = document.getElementById("dl-alt");
+      if (altLink) {
+        if (alt && main === asset) { altLink.href = alt.browser_download_url; altLink.setAttribute("download", ""); altLink.parentNode.style.display = ""; }
+        else { altLink.parentNode.style.display = "none"; }
+      }
     })
     .catch(function () { /* the Releases page link stays */ });
 })();
