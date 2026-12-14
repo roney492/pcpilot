@@ -19,7 +19,7 @@ jobs:
     env:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -57,7 +57,7 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -102,7 +102,7 @@ jobs:
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@v2
 
       - name: Fetch what was just attached
         run: gh release download "$TAG" --repo "${{ github.repository }}" --pattern "pcpilot-$TAG-windows-x64.exe*" --pattern "pcpilot-$TAG-linux-amd64.deb*" --dir dist
