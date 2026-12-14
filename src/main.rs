@@ -384,6 +384,14 @@ enum Screen {
     Settings,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SettingsTab {
+    Permissions,
+    Appearance,
+    Startup,
+    ModelData,
+}
+
 enum Dl {
     Idle,
     Running { done: u64, total: u64, verifying: bool },
@@ -403,6 +411,7 @@ enum Act {
     No(u64, u64),
     CancelPending(u64),
     OpenSettings,
+    SettingsTab(SettingsTab),
     Suggest(String),
     Select(u64),
     Delete(u64),
@@ -466,6 +475,8 @@ struct App {
     autostart: bool,
     /// Started by the sign-in entry: frames left until the window goes to the tray (0: it stays).
     hide_in: u8,
+    /// Which Settings tab is open. Not saved: Settings always opens on Permissions.
+    settings_tab: SettingsTab,
 }
 
 impl App {
@@ -524,6 +535,7 @@ impl App {
             pill_on: false,
             autostart: false,
             hide_in: 0,
+            settings_tab: SettingsTab::Permissions,
         };
         if app.persist {
             app.tray = tray::start(&ctx, app.prefs.button); // no tray icon for screenshot scenes
@@ -798,7 +810,14 @@ impl App {
                 }
             }
             Act::CancelPending(id) => cancel_pending(&mut self.state, id),
-            Act::OpenSettings => self.screen = Screen::Settings,
+            Act::OpenSettings => {
+                self.screen = Screen::Settings;
+                self.settings_tab = SettingsTab::Permissions;
+            }
+            Act::SettingsTab(t) => {
+                self.settings_tab = t;
+                self.confirm_reset = false; // leaving Model & data: don't let a hidden confirm card resurface later
+            }
             Act::Suggest(t) => {
                 self.input = t;
                 self.focus_input = true;
@@ -1778,76 +1797,100 @@ impl App {
                 ui::label(ui, RichText::new("Settings").font(ui::semibold(18.0)).color(p.text));
             });
         });
+        Panel::top("stabs").show_separator_line(false).frame(Frame::new().fill(p.header).inner_margin(Margin::symmetric(16, 10)).stroke(Stroke::new(1.0, p.border))).show(ui, |ui| {
+            ui::centered(ui, 680.0, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (t, name) in [
+                        (SettingsTab::Permissions, "Permissions"),
+                        (SettingsTab::Appearance, "Appearance"),
+                        (SettingsTab::Startup, "Startup"),
+                        (SettingsTab::ModelData, "Model & data"),
+                    ] {
+                        let kind = if self.settings_tab == t { ui::Kind::Primary } else { ui::Kind::Outline };
+                        if ui::button(ui, &p, name, kind, None).clicked() {
+                            acts.push(Act::SettingsTab(t));
+                        }
+                    }
+                });
+            });
+        });
         CentralPanel::default().frame(Frame::new().fill(p.panel).inner_margin(Margin::symmetric(20, 0))).show(ui, |ui| {
             ui::scroll_with_fade(ui, &p, false, |ui| {
                 ui::centered(ui, 680.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
-                    ui.add_space(20.0);
-                    ui::label(ui, ui::section("What PC Pilot may do", &p));
-                    if ui::tools_ui(ui, &p, &mut self.prefs) {
-                        cancel_disabled(&mut self.state, &self.prefs);
-                        self.save_prefs();
-                        self.save();
-                    }
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Appearance", &p));
-                    ui.horizontal(|ui| {
-                        for (t, name) in [(ThemePref::System, "System"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")] {
-                            let kind = if self.prefs.theme == t { ui::Kind::Primary } else { ui::Kind::Outline };
-                            if ui::button(ui, &p, name, kind, None).clicked() {
-                                acts.push(Act::Theme(t));
+                    ui.add_space(14.0);
+                    match self.settings_tab {
+                        SettingsTab::Permissions => {
+                            ui::label(ui, ui::section("What PC Pilot may do", &p));
+                            if ui::tools_ui(ui, &p, &mut self.prefs) {
+                                cancel_disabled(&mut self.state, &self.prefs);
+                                self.save_prefs();
+                                self.save();
                             }
                         }
-                    });
-                    #[cfg(windows)]
-                    {
-                        ui.add_space(6.0);
-                        let mut on = self.prefs.button;
-                        if ui::switch_row(ui, &p, &mut on, "Floating button", "A small button over your other windows. Click it to open PC Pilot, drag it to move it.") {
-                            self.prefs.button = on;
-                            self.save_prefs();
-                            if let Some(t) = &self.tray {
-                                t.set_button(on);
-                            }
-                        }
-                    }
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Startup", &p));
-                    let mut on = self.autostart;
-                    if ui::switch_row(ui, &p, &mut on, "Start PC Pilot when I sign in", "It starts out of the way in the tray, ready when you want it.") {
-                        match autostart::set(on) {
-                            Ok(()) => self.autostart = on,
-                            Err(e) => log(&format!("start at sign-in: {e}")),
-                        }
-                    }
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Model", &p));
-                    self.model_card(ui, acts, false);
-                    ui.add_space(10.0);
-                    ui::label(ui, ui::section("Your data", &p));
-                    ui::label(ui, ui::caption("Neither button deletes the model.", &p));
-                    ui.horizontal(|ui| {
-                        if ui::button(ui, &p, "Clear history", ui::Kind::Outline, Some(ui::Icon::Trash)).clicked() {
-                            acts.push(Act::ClearHistory);
-                        }
-                        if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
-                            acts.push(Act::AskReset);
-                        }
-                    });
-                    if self.confirm_reset {
-                        ui::card(ui, &p, p.danger, p.card, true, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui::label(ui, RichText::new("Reset PC Pilot?").font(ui::semibold(17.0)).color(p.text));
-                            ui::label(ui, ui::second("This cancels everything pending and shows the first-run screen again. Your conversations stay.", &p));
+                        SettingsTab::Appearance => {
+                            ui::label(ui, ui::section("Appearance", &p));
                             ui.horizontal(|ui| {
-                                if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
-                                    acts.push(Act::Reset(true));
-                                }
-                                if ui::button(ui, &p, "Cancel", ui::Kind::Outline, None).clicked() {
-                                    acts.push(Act::Reset(false));
+                                for (t, name) in [(ThemePref::System, "System"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")] {
+                                    let kind = if self.prefs.theme == t { ui::Kind::Primary } else { ui::Kind::Outline };
+                                    if ui::button(ui, &p, name, kind, None).clicked() {
+                                        acts.push(Act::Theme(t));
+                                    }
                                 }
                             });
-                        });
+                        }
+                        SettingsTab::Startup => {
+                            ui::label(ui, ui::section("Startup", &p));
+                            #[cfg(windows)]
+                            {
+                                let mut on = self.prefs.button;
+                                if ui::switch_row(ui, &p, &mut on, "Floating button", "A small button over your other windows. Click it to open PC Pilot, drag it to move it.") {
+                                    self.prefs.button = on;
+                                    self.save_prefs();
+                                    if let Some(t) = &self.tray {
+                                        t.set_button(on);
+                                    }
+                                }
+                                ui.add_space(6.0);
+                            }
+                            let mut on = self.autostart;
+                            if ui::switch_row(ui, &p, &mut on, "Start PC Pilot when I sign in", "It starts out of the way in the tray, ready when you want it.") {
+                                match autostart::set(on) {
+                                    Ok(()) => self.autostart = on,
+                                    Err(e) => log(&format!("start at sign-in: {e}")),
+                                }
+                            }
+                        }
+                        SettingsTab::ModelData => {
+                            ui::label(ui, ui::section("Model", &p));
+                            self.model_card(ui, acts, false);
+                            ui.add_space(10.0);
+                            ui::label(ui, ui::section("Your data", &p));
+                            ui::label(ui, ui::caption("Neither button deletes the model.", &p));
+                            ui.horizontal(|ui| {
+                                if ui::button(ui, &p, "Clear history", ui::Kind::Outline, Some(ui::Icon::Trash)).clicked() {
+                                    acts.push(Act::ClearHistory);
+                                }
+                                if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
+                                    acts.push(Act::AskReset);
+                                }
+                            });
+                            if self.confirm_reset {
+                                ui::card(ui, &p, p.danger, p.card, true, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui::label(ui, RichText::new("Reset PC Pilot?").font(ui::semibold(17.0)).color(p.text));
+                                    ui::label(ui, ui::second("This cancels everything pending and shows the first-run screen again. Your conversations stay.", &p));
+                                    ui.horizontal(|ui| {
+                                        if ui::button(ui, &p, "Reset PC Pilot", ui::Kind::Danger, None).clicked() {
+                                            acts.push(Act::Reset(true));
+                                        }
+                                        if ui::button(ui, &p, "Cancel", ui::Kind::Outline, None).clicked() {
+                                            acts.push(Act::Reset(false));
+                                        }
+                                    });
+                                });
+                            }
+                        }
                     }
                     ui.add_space(28.0);
                 });
