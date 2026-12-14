@@ -20,7 +20,8 @@ PC Pilot builds for Ubuntu 22.04 and later (x86_64, AVX2) from the same source. 
 | Theme, animations, clock | registry, Win32 | `gsettings` |
 | Tray, one copy | Win32 | GTK appindicator (no click: "Open" is in the menu), a lock file and a `raise` file |
 | Start at sign-in | `Run` registry value | `~/.config/autostart/pcpilot.desktop` |
-| Close apps, network questions, crash history, floating button, voice | yes | not yet |
+| Crash history ("why did chrome crash", "why did my PC restart") | Application and System event logs | `journalctl` and Ubuntu's `/var/crash` reports, read only (`linuxlog.rs`) |
+| Close apps, network questions, floating button, voice | yes | not yet |
 
 On Wayland the window runs through XWayland, because Wayland lets no app hide or place its own window.
 
@@ -36,4 +37,6 @@ Run with a scratch `PCPILOT_DATA_DIR`. None of these needs a real shutdown or re
 - [ ] "open Files in 2 minutes": `systemctl --user list-timers` shows it, it opens on time, and the unit files in `~/.config/systemd/user` are gone afterwards.
 - [ ] Schedule something, then "cancel": the timer is gone.
 - [ ] "close chrome" and "why is my internet slow" say they aren't available on Linux yet.
+- [ ] Crash history, with your own account (it must be in the `adm` group, which Ubuntu does by default): "what crashed", "why did firefox crash" and "why did my PC restart by itself" answer from the journal. After `sleep 100 & kill -SEGV $!` the journal and `coredumpctl list` show it, and "what crashed" names `sleep`. With `journalctl -b -1` empty (no persistent journal) the answer says how to turn it on.
+- [ ] Paste a few lines of `sudo dmesg -T` or a file from `/var/crash` into the chat: it is explained without the model. "where is the crash log on ubuntu" lists the places to look.
 - [ ] With `PCPILOT_DRY_RUN=1`: "shut down in 10 minutes" and "sleep" log `busctl` and `systemctl` lines and do nothing.

@@ -13,7 +13,7 @@ Read this when you change how a request becomes an action, add or change an acti
 
 ## Windows and Linux
 
-Shared code holds the logic; each system call has a `#[cfg(windows)]` and a `#[cfg(target_os = "linux")]` version side by side. `linux.rs` and `tray_linux.rs` hold the larger Linux parts. `netdiag.rs`, `crashes.rs`, `pill.rs` and `voice.rs` are Windows only. The prompt, grammar and model are the same: `not_here()` in `actions.rs` says what Linux cannot do yet, and `plan` and `execute` both check it. See [LINUX.md](LINUX.md).
+Shared code holds the logic; each system call has a `#[cfg(windows)]` and a `#[cfg(target_os = "linux")]` version side by side. `linux.rs` and `tray_linux.rs` hold the larger Linux parts. `netdiag.rs`, `crashes.rs`, `pill.rs` and `voice.rs` are Windows only; `linuxlog.rs` is the Linux crash history and works everywhere (see below). The prompt, grammar and model are the same: `not_here()` in `actions.rs` says what Linux cannot do yet, and `plan` and `execute` both check it. See [LINUX.md](LINUX.md).
 
 ## From text to action
 
@@ -75,6 +75,14 @@ Folder: `%LOCALAPPDATA%\pcpilot`, or `PCPILOT_DATA_DIR` / `--data-dir`. Files ar
 - The PC: Kernel-Power 41 and EventLog 6008 (unexpected shutdown), paired with WER-SystemErrorReporting 1001 or the `BugcheckCode` of the 41 for the blue screen stop code (`bugcheck_words`: name and plain meaning), `SleepInProgress` and `LongPowerButtonPressDetected` from the 41, User32 1074 for the last planned restart (who asked and why), and counts of disk (7, 11, 51), NTFS 55 and WHEA errors as a hint. The 41 is written when the PC starts again, so its time is when it came back.
 - Only names, codes and times come out: no file paths, user names or computer name (G20 checks the answer for them). The model never reads the log; it only picks the kind and the program name, and `settle_crash_kind` in `llm.rs` decides app against PC by wording (a question about the past is never a restart order, and a program name must be in the user's own words).
 - To test: `--run "what crashed on my pc" --json` with `PCPILOT_FAKE_MODEL=1`; G20 compares every count with `Get-WinEvent`.
+
+## Linux crash history and pasted logs (`linuxlog.rs`)
+
+- **One set of plain rules, three doors.** The rules read text and say what it means: `APP_RULES` (one program or service: out-of-memory kill, segmentation fault or trap, a failed or crashed systemd service, a core dump or an apport report) and `PC_RULES` (the machine: kernel panic, machine check, heat, disk errors, kernel Oops, graphics driver reset, hung task or soft lockup, full disk, unclean shutdown, Xorg crash, a failed dpkg). Each rule needs strings that are only in a log (`out of memory:`, `segfault at `), so a sentence that merely mentions a word is not read as one. Every rule gives a plain-words cause first and the fix after, and only names, codes and numbers (never a path, user name or host name; G-style check in the unit tests).
+- **`report(pc, app)` (Linux only)** answers `system_info` `app_crashes` / `system_crashes` on Ubuntu: `journalctl -k` and `journalctl -p warning` for the last 30 days, `journalctl -b -1 -n 40` (how the boot before ended: the normal shutdown messages, or the log just stops), and the first 20 KB of the ten newest `/var/crash/*.crash` files. Read only, no sudo (an Ubuntu account is in the `adm` group). With an app name only the journal lines and reports that mention it are read. `report_from` takes the text and does the thinking, so the unit tests run it on Windows too; only the three small readers are `cfg(target_os = "linux")`.
+- **`answer(text)`** runs before the model, in the chat (`submit`) and in `--run`: a Linux log pasted into the chat (dmesg, journalctl, syslog, a `/var/crash` file) or a question that names Linux and a crash or log ("where is the crash log on ubuntu"). Anything else returns `None` and goes on to the model as before. The chat box is single-line, so a paste loses its line breaks; no rule relies on them, and the unit tests run every sample both ways. A long paste is shown shortened in the bubble (`shorten`) and the log is not kept.
+- Why not the model: a 1.5B model with a 3072-token prompt cannot read a log, and the prompt and grammar must not change (the eval). The model only picks the question; for a pasted log it is never asked.
+- To test: `cargo test --release linuxlog` (everywhere); on Ubuntu `--run "what crashed" --json` and the checklist in LINUX.md.
 
 ## How to add a new action (derived from close_app)
 
