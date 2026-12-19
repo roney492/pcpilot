@@ -59,10 +59,12 @@ Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optio
 | `open youtube.com` | opens the page in your browser |
 | `set volume to 40` | sets the speaker volume |
 | `cancel that` | cancels the pending action |
+| *Ask Claude* (optional) | off by default. Under an answer, a button lets you ask Claude (Anthropic's online AI) to explain a check in more depth, or for a second opinion when PC Pilot could not do your request. You see the exact text first (what you typed, or the numbers from a check, never files, paths or your name) and nothing is sent until you press **Send**. It needs your own Anthropic key (Settings, Model & data). If Claude suggests an action, PC Pilot checks it against its own rules and still asks you before doing anything |
 | `what's the C drive usage?` | tells you how full the drive is |
 | `what's using so much memory?` | lists the programs using the most memory |
 | `when was this PC started?` | tells you when it last booted |
 | `what's my battery level?` | reads the battery |
+| `why is my PC slow?` | checks the CPU, memory, disk space and last restart, then says what is wrong in plain words: a coloured card with a bar for each, the program that is using the most, and what to try (Windows only for now) |
 | `why is my internet slow?` | checks your connection and says where the slowness is: Wi-Fi signal, the router, or your provider |
 | `why won't my wifi connect?` | tells you whether Wi-Fi is off, not joined, or joined without an address |
 | `which apps are hogging my bandwidth?` | lists the apps with internet connections, busiest first (an estimate: Windows gives no exact per-app speed) |
@@ -122,7 +124,7 @@ The model never gets to run anything itself. Its answer is forced into a strict 
 - **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
 - **No admin rights, ever.** If Windows shows an admin prompt, or Ubuntu asks for your password, it isn't from PC Pilot.
 - **Voice is optional and stays on your PC.** On Windows, **Speak** appears only after you download the voice pack and leave **Talk to PC Pilot** on. The microphone is open only while the listening bar is on screen; no audio is recorded or sent, and what you say becomes text in the chat like anything you type. A spoken request always shows the confirm card, even for a tool you set to *Do it without asking*.
-- **Local.** The AI runs on your PC and what you type or say never leaves it. The internet is used once to download the model, once more if you choose voice (the speech files, about 238 MB, from this project's GitHub releases, each checked against a fixed SHA-256), and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out.
+- **Local.** The AI runs on your PC and what you type or say never leaves it. The internet is used once to download the model, once more if you choose voice (the speech files, about 238 MB, from this project's GitHub releases, each checked against a fixed SHA-256), and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out, unless you switch on **Ask Claude** (below, off by default): then, and only after you press **Send** on a card that shows the exact text, that text goes to Anthropic's Claude.
 
 ## Get started
 

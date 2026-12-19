@@ -11,3 +11,8 @@
 /harness/runs/
 /harness/FAILURES.md
 /harness/last-report.md
+
+# Opus research tool output (proposals and phrasings; nothing here is a source of truth)
+tools/research/out/
+__pycache__/
+*.pyc

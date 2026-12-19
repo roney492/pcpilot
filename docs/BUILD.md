@@ -46,7 +46,7 @@ Build releases on Ubuntu 22.04: the package then needs glibc 2.35 or newer. What
 ## CI (`.github/workflows/`)
 
 - `ci.yml`: on push to main and on pull requests. windows-latest: ensure LLVM, `cargo build --release --locked`, `cargo test --release --locked`, a smoke test (`--help` must mention `--parse`), and `harness\verify.ps1 -Only G11`. The exe is kept as an artifact for 14 days. A second job on ubuntu-22.04 builds, tests, smoke-tests in dry run and keeps the `.deb`. Model evals do not run in CI.
-- `audit.yml`: RustSec audit of `Cargo.lock`, weekly (Monday) and whenever a `Cargo.toml` or `Cargo.lock` changes.
+- `audit.yml`: RustSec audit of `Cargo.lock`, weekly (Monday) and whenever a `Cargo.toml`, `Cargo.lock` or `.cargo/audit.toml` changes. `.cargo/audit.toml` lists the accepted "unmaintained" notices (the Linux-only eframe sub-dependencies), each with its reason.
 - `release.yml`: manual (`workflow_dispatch`, input `tag`). It builds and tests that tag on clean runners and attaches `pcpilot-<tag>-windows-x64.exe` and `pcpilot-<tag>-linux-amd64.deb`, each with a `.sha256` file, next to the existing assets. It never replaces one. It then pushes those files to GitHub Packages as `ghcr.io/<owner>/pcpilot:<tag>` and `:latest` with `oras` (GitHub has no registry for plain `.exe` or `.deb` files). A new package starts private: the owner makes it public once, in the package's settings.
 - `dependabot.yml`: weekly on Monday for cargo (minor and patch in one pull request, prefix `deps`) and for actions (prefix `ci`). CI must be green before the owner merges.
 

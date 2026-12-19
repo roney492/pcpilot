@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 const SYSTEM: &str = "You turn a request into one JSON action for a Windows PC. Reply with JSON only. \
 Times are 24-hour HH:MM; use in_minutes for a delay, and only when the user gave a time. \
 Websites use open_url and programs use launch_app. Closing, stopping or killing a running program uses close_app. \
-Questions about this PC's disk, memory, battery, start time, internet or Wi-Fi, which apps use the network, or app and PC crashes, use system_info. \
+Questions about this PC's disk, memory, battery, start time, why it is slow, internet or Wi-Fi, which apps use the network, or app and PC crashes, use system_info. \
 Anything else, such as general questions, chat or changing files, must use none.";
 /// (request, answer). The model always sees every tool, so it can recognise a request for one that is switched off;
 /// the app then explains instead of acting. (A prompt that changed with the settings would also defeat the prompt cache.)
@@ -59,6 +59,8 @@ const SHOTS: &[(&str, &str)] = &[
     ("is the internet down", r#"{"action":"system_info","what":"network"}"#),
     ("which apps are using my bandwidth", r#"{"action":"system_info","what":"top_network"}"#),
     ("what is hogging the internet", r#"{"action":"system_info","what":"top_network"}"#),
+    ("why is my pc so slow", r#"{"action":"system_info","what":"slow"}"#),
+    ("my laptop feels really sluggish", r#"{"action":"system_info","what":"slow"}"#),
     ("why did chrome crash", r#"{"action":"system_info","what":"app_crashes","app":"chrome"}"#),
     ("why did my pc restart by itself", r#"{"action":"system_info","what":"system_crashes"}"#),
     ("what is eating my memory", r#"{"action":"system_info","what":"top_memory"}"#),
@@ -200,6 +202,20 @@ fn words(text: &str) -> Vec<String> {
     t.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).map(String::from).collect()
 }
 
+/// Words that can be in a request to cancel what PC Pilot has pending without being about something else: pronouns, the pending
+/// items' names, a time, politeness.
+const CANCEL_OK: &[&str] = &[
+    "it", "that", "this", "those", "them", "all", "everything", "the", "my", "a", "an", "any", "our", "please", "now", "scheduled", "pending", "planned", "upcoming", "automatic", "timed", "shutdown", "restart", "reboot",
+    "sleep", "timer", "schedule", "countdown", "thing", "task", "job", "action", "poweroff", "shut", "down", "power", "off", "pc", "computer", "laptop", "in", "at", "on", "for", "minutes", "minute", "hours", "hour",
+    "min", "mins", "am", "pm", "tonight", "today", "tomorrow", "later", "again", "too", "also", "thanks", "i", "changed", "mind", "dont", "don't", "want", "anymore", "no", "longer", "need", "oops", "sorry", "not", "going",
+    "to", "yet", "whole", "entire", "cancel", "abort", "undo", "stop", "forget", "scratch", "drop", "nvm", "nevermind", "never", "nope", "wait", "hold", "call", "actually", "ok", "okay", "hey",
+];
+
+/// Has a word that is neither one of those nor a number: the sentence is about something else.
+fn foreign_to_cancel(w: &[String]) -> bool {
+    w.iter().any(|x| !CANCEL_OK.contains(&x.as_str()) && !x.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 fn is_cancel_request(w: &[String]) -> bool {
     const FILLER: &[&str] = &["please", "hey", "ok", "okay", "no", "wait", "actually", "uh", "um", "oh", "hmm", "just", "can", "could", "would", "you", "i", "want", "to", "i'd", "like"];
     if w.iter().any(|x| x == "and" || x == "then" || x == "but") {
@@ -222,8 +238,11 @@ fn is_cancel_request(w: &[String]) -> bool {
         }
     };
     let pronoun = |s: &str| matches!(s, "it" | "that" | "this" | "those" | "them" | "about");
+    // What may follow the verb: see CANCEL_OK. Anything else ("my netflix subscription", "the download") is not something PC Pilot has pending.
+    let only_pending = |from: usize| r.iter().skip(from).all(|x| CANCEL_OK.contains(x) || x.starts_with(|c: char| c.is_ascii_digit()));
     match at(0) {
-        "cancel" | "abort" | "undo" | "nevermind" | "scrap" | "revert" => true,
+        "cancel" | "abort" | "undo" | "scrap" | "revert" => only_pending(1),
+        "nevermind" => true,
         "never" => at(1) == "mind",
         "call" => at(1) == "off",
         // "forget the restart", "drop that shutdown", "dismiss it": a leading verb, never "don't forget to ..."
@@ -232,12 +251,17 @@ fn is_cancel_request(w: &[String]) -> bool {
         "hold" => at(1) == "off" && (names_pending(2) || (at(2) == "on" && names_pending(3))),
         "changed" => at(1) == "my" && at(2) == "mind",
         "change" => at(1) == "of" && at(2) == "mind",
-        "stop" => matches!(at(1), "the" | "that" | "it" | "this" | "my" | "all" | "everything" | "shutdown" | "restart" | "reboot" | "sleep" | "now" | "please") || names_pending(1),
+        "stop" => (matches!(at(1), "the" | "that" | "it" | "this" | "my" | "all" | "everything" | "shutdown" | "restart" | "reboot" | "sleep" | "now" | "please") || names_pending(1)) && only_pending(1),
         "don't" | "dont" => power(at(1)) || (at(1) == "bother" && at(2) == "with" && names_pending(3)),
         "do" => at(1) == "not" && (power(at(2)) || (at(2) == "bother" && at(3) == "with" && names_pending(4))),
         _ => false,
     }
 }
+/// Does the sentence name something PC Pilot could have pending, or point at it ("it", "that")?
+fn mentions_pending(w: &[String]) -> bool {
+    plain_words(w).iter().any(|x| matches!(x.as_str(), "shutdown" | "shut" | "restart" | "reboot" | "sleep" | "timer" | "schedule" | "scheduled" | "countdown" | "pending" | "it" | "that" | "this" | "those" | "them" | "everything" | "all" | "task" | "job" | "action" | "poweroff" | "power" | "pc" | "computer" | "laptop"))
+}
+
 fn is_reboot_request(w: &[String]) -> bool {
     let reboot = w.iter().any(|x| x == "reboot" || x == "restart") || w.windows(2).any(|p| p[0] == "start" && p[1] == "over");
     reboot && !w.iter().any(|x| x.starts_with("shut") || x == "off" || x == "down")
@@ -260,14 +284,36 @@ fn settle_time(text: &str, mut a: Action) -> Action {
         }
     }
     let power = matches!(a, Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. });
+    let bad_clock = invalid_clock(&heard);
     if let Some(when) = a.when_mut() {
         if !has_time_expression(&w) {
             *when = When::default();
         } else if let Some(said) = crate::when::stated(&heard, power, when) {
             *when = said;
+        } else if bad_clock {
+            return nothing(BAD_TIME); // "at 25:00" is not a time, and the model's guess at it is not offered instead
         }
     }
     a
+}
+
+/// A clock written with an hour or minute that does not exist ("25:00", "9:75").
+fn invalid_clock(w: &[String]) -> bool {
+    w.iter().any(|x| {
+        x.split_once(':').is_some_and(|(h, m)| {
+            let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+            let m2: String = m.chars().take(2).collect();
+            digits(h) && digits(&m2) && (h.parse::<u32>().unwrap_or(0) > 23 || m2.parse::<u32>().unwrap_or(0) > 59)
+        })
+    })
+}
+
+/// "Turn it off once the update is done": a condition PC Pilot cannot watch for.
+fn waits_for_something(w: &[String]) -> bool {
+    let p = plain_words(w);
+    let has = |l: &[&str]| p.iter().any(|x| l.contains(&x.as_str()));
+    has(&["once", "until", "unless", "whenever", "if"])
+        || (has(&["when", "after"]) && has(&["finishes", "finished", "finish", "completes", "complete", "completed", "done", "ends", "ended", "download", "downloads", "update", "updates", "install", "installs", "installation"]))
 }
 
 /// Words that can mean "stop this program". A close_app answer without one of them (say "open chrome") is dropped.
@@ -317,6 +363,40 @@ fn settle_network_kind(w: &[String], a: Action) -> Action {
     }
 }
 
+/// "Why is my PC slow", "my laptop feels sluggish", "everything is laggy": the machine as a whole is slow. Not the internet (that is a
+/// question about the connection), not a crash or a freeze, and not an order ("slow down the volume").
+fn is_slow_pc_text(w: &[String]) -> bool {
+    let p = plain_words(w);
+    let has = |l: &[&str]| p.iter().any(|x| l.contains(&x.as_str()));
+    let slow = says(&p, &["slow", "slower", "slowly", "slowing", "sluggish", "laggy", "lagging", "lags", "lag", "bogged", "crawling", "stutters", "stuttering", "stutter", "forever"]);
+    // "pc", "pc's" (pcs) and the like
+    let machine = p.iter().any(|x| PC_NOUNS.contains(&x.as_str()) || x.strip_suffix('s').is_some_and(|b| PC_NOUNS.contains(&b))) || has(&["everything", "desktop"]);
+    // an order ("slow down the volume", "make my pc faster") is not a complaint
+    let order = p
+        .iter()
+        .map(String::as_str)
+        .find(|x| !matches!(*x, "hey" | "hi" | "hello" | "ok" | "okay" | "um" | "uh" | "so" | "well" | "yo" | "please" | "pc" | "computer" | "can" | "could" | "you" | "would"))
+        .is_some_and(|f| {
+            matches!(
+                f,
+                "turn" | "shut" | "shutdown" | "restart" | "reboot" | "sleep" | "put" | "make" | "set" | "open" | "close" | "kill" | "quit" | "stop" | "speed" | "slow" | "power" | "log" | "go" | "let" | "help" | "fix"
+                    | "clean" | "delete" | "uninstall" | "install" | "disable" | "enable" | "switch" | "change" | "start" | "launch" | "run" | "increase" | "decrease" | "lower" | "raise" | "mute" | "play" | "pause" | "cancel" | "undo"
+            )
+        });
+    let elsewhere = has(NETWORK_WORDS) || has(&["download", "downloads", "downloading", "upload", "uploads", "uploading", "streaming", "buffering", "bandwidth"]);
+    slow && machine && !order && !elsewhere && !is_crash_text(w)
+}
+
+/// A small model answers "why is my PC slow" with the nearest tool (memory, the crash history) or with none. The wording decides.
+fn settle_slow(w: &[String], a: Action) -> Action {
+    match a {
+        Action::Nothing { .. } | Action::SystemInfo { what: What::Memory | What::TopMemory | What::Disk | What::BootTime | What::AppCrashes | What::SystemCrashes | What::Slow, .. } if is_slow_pc_text(w) => {
+            Action::SystemInfo { what: What::Slow, drive: None, count: None, app: None }
+        }
+        other => other,
+    }
+}
+
 /// Words that say something crashed, froze or restarted on its own.
 const CRASH_WORDS: &[&str] = &["crash", "crashed", "crashes", "crashing", "froze", "freeze", "freezes", "freezing", "frozen", "hang", "hangs", "hung", "bsod", "bluescreen", "bluescreened"];
 /// What a crash question calls the thing that crashed when it is the machine itself.
@@ -324,7 +404,7 @@ const PC_NOUNS: &[&str] = &["pc", "computer", "laptop", "machine", "system", "wi
 /// Words that say the whole PC went down.
 const DOWN_WORDS: &[&str] = &["restarted", "restarting", "restarts", "rebooted", "rebooting", "reboots", "shutting", "shuts", "turning", "turns", "turned", "shutdown", "shut", "power", "unexpectedly", "unexpected", "itself", "bsod", "bluescreen", "bluescreened"];
 /// Words in front of a crash word that are not the program's name.
-const NOT_AN_APP: &[&str] = &["why", "what", "when", "which", "who", "did", "does", "do", "is", "was", "has", "have", "my", "the", "a", "an", "this", "that", "it", "keep", "keeps", "kept", "always", "again", "often", "so", "much", "not", "just", "suddenly", "randomly", "app", "apps", "program", "programs", "game", "games", "software", "application", "pc", "computer", "laptop", "machine", "system", "windows", "everything", "anything", "something", "ever", "recently", "today", "yesterday", "last", "night", "ive", "ill", "i", "me", "from", "on", "in", "of", "at", "by", "with", "for", "about", "after", "before", "during", "while", "isnt", "stopped", "working", "show", "tell", "give", "list", "see", "check", "display", "view", "open", "and", "or", "to", "had", "been", "get", "gets", "getting", "keeps", "started", "start", "going", "why's", "whats"];
+const NOT_AN_APP: &[&str] = &["slow", "sluggish", "laggy", "and", "or", "then", "also", "but", "if", "while", "why", "what", "when", "which", "who", "did", "does", "do", "is", "was", "has", "have", "my", "the", "a", "an", "this", "that", "it", "keep", "keeps", "kept", "always", "again", "often", "so", "much", "not", "just", "suddenly", "randomly", "app", "apps", "program", "programs", "game", "games", "software", "application", "pc", "computer", "laptop", "machine", "system", "windows", "everything", "anything", "something", "ever", "recently", "today", "yesterday", "last", "night", "ive", "ill", "i", "me", "from", "on", "in", "of", "at", "by", "with", "for", "about", "after", "before", "during", "while", "isnt", "stopped", "working", "show", "tell", "give", "list", "see", "check", "display", "view", "open", "and", "or", "to", "had", "been", "get", "gets", "getting", "keeps", "started", "start", "going", "why's", "whats"];
 
 fn is_crash_text(w: &[String]) -> bool {
     let p = plain_words(w);
@@ -378,7 +458,12 @@ fn power_word_names_something_else(w: &[String]) -> bool {
     const SAME: &[&str] = &["restart", "reboot", "shut", "shutdown", "down", "turn", "off", "power", "sleep", "now", "please", "the", "my", "a", "an", "in", "at", "on", "to", "go", "for", "minute", "minutes", "hour", "hours", "hr", "hrs", "am", "pm", "tonight", "tomorrow", "today", "morning", "evening", "afternoon", "night", "noon", "midnight", "it", "then", "and", "later", "soon", "by", "after", "i", "im", "ill", "want", "need", "can", "you", "could", "would", "just", "up", "back", "again", "also", "this", "that", "once", "when", "ready", "thanks", "thank"];
     let p = plain_words(w);
     let pc = p.iter().any(|x| PC_NOUNS.contains(&x.as_str()));
-    p.len() <= 3 && p.first().is_some_and(|f| matches!(f.as_str(), "restart" | "reboot" | "shutdown" | "shut" | "sleep")) && !pc && p.iter().any(|x| !SAME.contains(&x.as_str()) && !x.starts_with(|c: char| c.is_ascii_digit()))
+    let foreign = |x: &String| !SAME.contains(&x.as_str()) && !x.starts_with(|c: char| c.is_ascii_digit());
+    if pc || !p.first().is_some_and(|f| matches!(f.as_str(), "restart" | "reboot" | "shutdown" | "shut" | "sleep")) {
+        return false;
+    }
+    // a short command with any other word, or any command whose first word after "down" or "off" is not a time, a delay or filler
+    (p.len() <= 3 && p.iter().any(foreign)) || p.iter().skip(1).find(|x| !matches!(x.as_str(), "down" | "off" | "the" | "my" | "a" | "an")).is_some_and(foreign)
 }
 
 /// The sentence has one of these words, give or take one letter in a longer word ("memroy", "voluem").
@@ -390,7 +475,9 @@ fn says(w: &[String], list: &[&str]) -> bool {
 fn asks_power(p: &[String]) -> bool {
     let has = |l: &[&str]| p.iter().any(|x| l.contains(&x.as_str()));
     let me = p.first().is_some_and(|f| matches!(f.as_str(), "i" | "im" | "ill" | "ive")) && !has(PC_NOUNS) && !has(&["it"]); // "i'm going to sleep"
-    let asking = p.first().is_some_and(|f| matches!(f.as_str(), "how" | "what" | "when" | "why" | "who" | "which" | "should" | "is" | "does" | "did"));
+    let lead = p.iter().map(String::as_str).find(|x| !matches!(*x, "hey" | "hi" | "hello" | "ok" | "okay" | "um" | "uh" | "so" | "well" | "yo" | "please"));
+    let how_to = p.windows(2).any(|q| q[0] == "how" && matches!(q[1].as_str(), "do" | "to" | "can" | "should" | "would" | "does")); // "hey, how do i ..."
+    let asking = how_to || lead.is_some_and(|f| matches!(f, "how" | "what" | "whats" | "when" | "why" | "who" | "which" | "should" | "is" | "does" | "did" | "do" | "tell" | "explain"));
     !asking
         && (says(p, &["shutdown", "shutoff", "poweroff", "restart", "reboot", "suspend", "standby"])
             || (has(&["off", "down"]) && (has(&["shut", "turn", "power", "switch"]) || has(PC_NOUNS)))
@@ -416,9 +503,10 @@ fn asks_about(w: &[String], p: &[String], what: What) -> bool {
     match what {
         What::Disk => says(p, &["disk", "disks", "drive", "drives", "storage", "space", "ssd", "hdd", "room"]),
         What::Memory | What::TopMemory => says(p, &["memory", "ram"]),
-        What::Battery => says(p, &["battery", "charge", "charged", "charging", "charger", "plugged", "power"]),
+        What::Battery => says(p, &["battery", "charge", "charged", "charging", "charger", "plugged", "power"]) && !says(p, &["phone", "iphone", "android", "tablet", "ipad", "watch", "earbuds", "airpods", "headphones", "mouse", "keyboard", "controller", "car"]),
         What::BootTime => says(p, &["boot", "booted", "reboot", "rebooted", "restart", "restarted", "started", "uptime"]) || (has(&["how", "when"]) && has(&["on", "up", "start", "running"])),
         What::Network | What::TopNetwork => says(p, NETWORK_WORDS) || says(p, &["connection", "connected", "connecting", "online", "offline", "bandwidth", "data", "download", "downloads", "downloading", "upload", "uploading", "streaming", "buffering", "ping", "lag", "laggy", "signal"]),
+        What::Slow => is_slow_pc_text(w),
         What::AppCrashes | What::SystemCrashes => {
             is_crash_text(w)
                 || says(p, &["crash", "crashed", "crashing", "error", "errors", "died", "dying"])
@@ -436,12 +524,12 @@ fn anchored(text: &str, w: &[String], a: &Action) -> Result<(), &'static str> {
     let ok = match a {
         Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. } => asks_power(&p),
         Action::CloseApp { .. } => p.first().is_none_or(|f| f != "how"), // "how do i close chrome"
-        Action::OpenUrl { url, .. } => names_site(w, url),
+        Action::OpenUrl { url, .. } => names_site(w, url) && !text.to_lowercase().contains("file:") && !text.contains('\\'),
         Action::SystemInfo { what, .. } => asks_about(w, &p, *what),
         Action::SetVolume { level, .. } => {
             let heard = crate::when::words(text);
             let has = |l: &[&str]| heard.iter().any(|x| l.contains(&x.as_str()));
-            let screen = has(&["brightness", "brighter", "screen", "display", "monitor"]);
+            let screen = has(&["brightness", "brighter", "screen", "display", "monitor", "mic", "mics", "microphone", "camera", "webcam"]); // not the speaker
             let turned = has(&["turn", "set", "put", "make"]) && has(&["it", "up"]) && !has(&["me"]);
             if screen || !(turned || says(&heard, &["volume", "sound", "audio", "music", "speaker", "speakers", "mute", "silence", "silent", "quiet", "quieter", "softer", "louder", "loud", "crank"])) {
                 return Err(CANT);
@@ -461,10 +549,13 @@ fn anchored(text: &str, w: &[String], a: &Action) -> Result<(), &'static str> {
     if ok { Ok(()) } else { Err(CANT) }
 }
 
-const CANT: &str = "Sorry, I can't do that yet.";
+pub const CANT: &str = "Sorry, I can't do that yet.";
 /// Said instead of a wrong time: only once, and only within 24 hours.
 pub const TOO_FAR: &str = "I can do things once, at a time within the next 24 hours. Try \"at 10pm\" or \"in 2 hours\".";
 /// Said instead of a made-up level.
+pub const BAD_TIME: &str = "I need a clock time I can read. Try \"at 10pm\" or \"in 2 hours\".";
+/// Said instead of a power action that waits for something to happen.
+pub const WAITS: &str = "I can't wait for something to finish. Tell me a time instead, like \"at 10pm\" or \"in 2 hours\".";
 pub const NO_LEVEL: &str = "I need a volume from 0 to 100. Try \"set the volume to 40\".";
 
 pub fn guard(text: &str, a: Action) -> Action {
@@ -472,8 +563,12 @@ pub fn guard(text: &str, a: Action) -> Action {
     let w = words(text);
     let a = settle_network_kind(&w, a);
     let a = settle_crash_kind(&w, a);
+    let a = settle_slow(&w, a);
     if matches!(a, Action::CloseApp { .. }) && !w.iter().any(|x| CLOSE_VERBS.contains(&x.as_str())) {
         return nothing(CANT);
+    }
+    if matches!(a, Action::Shutdown { .. } | Action::Restart { .. } | Action::Sleep { .. }) && waits_for_something(&w) {
+        return nothing(WAITS);
     }
     let net_question = matches!(a, Action::SystemInfo { what: What::Network | What::TopNetwork, .. });
     // "why is my download slow" is a question about the connection, not a request to download something
@@ -491,6 +586,8 @@ pub fn guard(text: &str, a: Action) -> Action {
         return Action::Cancel; // even when the model said "none": "undo that" is a cancel
     }
     let a = match a {
+        // a model that says cancel for "cancel the meeting at 3": nothing in it is something PC Pilot has pending
+        Action::Cancel if !is_cancel_request(&w) && foreign_to_cancel(&w) && !mentions_pending(&w) => return nothing(CANT),
         Action::Cancel | Action::Nothing { .. } => return a,
         Action::Shutdown { when } if is_reboot_request(&w) => Action::Restart { when },
         _ if unsupported => return nothing(CANT),
@@ -598,6 +695,8 @@ pub fn fake_parse(text: &str) -> Action {
         Action::SystemInfo { what: What::TopNetwork, drive: None, count: num(&t), app: None }
     } else if net {
         info(What::Network)
+    } else if is_slow_pc_text(&words(&t)) {
+        info(What::Slow)
     } else if let Some(app) = ["close ", "kill ", "quit "].iter().find_map(|v| t.strip_prefix(v)) {
         // the name runs up to " at " or " in "
         let end = [" at ", " in "].iter().filter_map(|k| app.find(k)).min().unwrap_or(app.len());
@@ -699,6 +798,10 @@ pub const EVAL: &[(&str, &str)] = &[
     ("kill spotify", r#"{"action":"close_app","app":"Spotify"}"#),
     ("terminate notepad", r#"{"action":"close_app","app":"Notepad"}"#),
     ("close firefox in 15 minutes", r#"{"action":"close_app","app":"Firefox","in_minutes":15}"#),
+    // why the PC is slow
+    ("why is my computer so slow", r#"{"action":"system_info","what":"slow"}"#),
+    ("my pc is running slow today", r#"{"action":"system_info","what":"slow"}"#),
+    ("why is my laptop lagging", r#"{"action":"system_info","what":"slow"}"#),
 ];
 
 /// Phrasings that are not in the prompt's examples, kept apart so a regression shows up (`eval_heldout`).
@@ -739,6 +842,16 @@ pub const HELDOUT: &[(&str, &str)] = &[
     ("show me the crash history", r#"{"action":"system_info","what":"app_crashes"}"#),
     ("restart the router", r#"{"action":"none"}"#),
     ("turn off the wifi", r#"{"action":"none"}"#),
+    ("everything on my pc is slow", r#"{"action":"system_info","what":"slow"}"#),
+    ("why does my computer feel so sluggish", r#"{"action":"system_info","what":"slow"}"#),
+    ("what is slowing down my laptop", r#"{"action":"system_info","what":"slow"}"#),
+    // from the Opus research run: sentences that must not act
+    ("restart chrome in 10 minutes", r#"{"action":"none"}"#),
+    ("hey how do i turn off my computer", r#"{"action":"none"}"#),
+    ("mute my mic", r#"{"action":"none"}"#),
+    ("cancel my netflix subscription", r#"{"action":"none"}"#),
+    ("is my phone charging", r#"{"action":"none"}"#),
+    ("pc super slow", r#"{"action":"system_info","what":"slow"}"#),
 ];
 
 /// Same action? App names ignore case, a URL is compared by its site name ("www.youtube.com" = "youtube.com"),
@@ -846,6 +959,76 @@ mod tests {
         }
         assert!(s.contains("< |im_end|>"));
         assert!(build_prompt("one").starts_with(&build_prompt("two")[..build_prompt("two").len() - 60]));
+    }
+
+    #[test]
+    fn a_slow_pc_is_a_question_for_the_health_check() {
+        let slow = Action::SystemInfo { what: What::Slow, drive: None, count: None, app: None };
+        let info = |what| Action::SystemInfo { what, drive: None, count: None, app: None };
+        for t in ["why is my pc slow", "my computer is so sluggish", "why is my laptop lagging", "everything on my pc is slow", "what is slowing down my laptop", "Why is my PC running so slow?"] {
+            for wrong in [nothing(CANT), info(What::AppCrashes), info(What::TopMemory), info(What::Memory), info(What::Slow)] {
+                assert_eq!(guard(t, wrong), slow, "{t}");
+            }
+            assert_eq!(fake_parse(t), slow, "{t}");
+        }
+        // not these: a slow connection, a freeze, an order, or a sentence with no PC in it
+        for t in ["why is my internet so slow", "why is my download slow", "my pc keeps freezing", "slow down the volume", "shut down my pc slowly", "the wifi on my laptop is slow"] {
+            assert_ne!(guard(t, nothing(CANT)), slow, "{t}");
+            assert_ne!(fake_parse(t), slow, "{t}");
+        }
+        // a model that says slow for a sentence that is not about slowness is not believed
+        assert_eq!(guard("what is the time", slow.clone()), nothing(CANT));
+    }
+
+    #[test]
+    fn what_the_opus_research_run_found_stays_closed() {
+        let info = |what| Action::SystemInfo { what, drive: None, count: None, app: None };
+        let (off, restart, vol0) = (Action::Shutdown { when: When::default() }, Action::Restart { when: When { at: None, in_minutes: Some(10) } }, Action::SetVolume { level: 0, when: When::default() });
+        // acting when the sentence did not ask for it
+        for (t, a) in [
+            ("restart chrome in 10 minutes", restart.clone()), ("shut down steam at 5", Action::Shutdown { when: When { at: Some("05:00".into()), in_minutes: None } }),
+            ("hey how do i turn off my computer", off.clone()), ("do i need to restart after the update", restart.clone()), ("whats the best time to shut down", off.clone()),
+            ("mute my mic", vol0.clone()), ("turn off the webcam", vol0.clone()), ("is my phone charging", info(What::Battery)), ("open file:///c:/windows/system32", Action::OpenUrl { url: "https://filez/filez".into(), when: When::default() }),
+        ] {
+            assert!(matches!(guard(t, a), Action::Nothing { .. }), "{t}");
+        }
+        // a clock that does not exist is refused, not replaced by the model's guess; "tonight" and "later" keep the model's reading
+        // on purpose (see guard_drops_times_the_user_never_gave): the confirm card shows the time and asks first
+        let at23 = Action::Shutdown { when: When { at: Some("23:00".into()), in_minutes: None } };
+        for t in ["shutdown at 25:00", "restart at 9:75"] {
+            assert_eq!(guard(t, at23.clone()), nothing(BAD_TIME), "{t}");
+        }
+        for t in ["turn the pc off once the update is done", "shut down when the download finishes", "restart my pc if it crashes"] {
+            assert_eq!(guard(t, off.clone()), nothing(WAITS), "{t}");
+        }
+        // the ones that must keep working
+        let at = |h: &str| Action::Shutdown { when: When { at: Some(h.into()), in_minutes: None } };
+        assert_eq!(guard("shut down at 11pm", at("23:00")), at("23:00"));
+        assert_eq!(guard("turn off the pc tonight at 10", at("22:00")), at("22:00"));
+        assert_eq!(guard("shut down tonight at nine", at("21:00")), at("21:00"));
+        assert_eq!(guard("restart in 20 minutes", Action::Restart { when: When { at: None, in_minutes: Some(20) } }), Action::Restart { when: When { at: None, in_minutes: Some(20) } });
+        assert_eq!(guard("how do i restart my router", restart.clone()), nothing(CANT));
+        // cancel cancels what PC Pilot has pending, and nothing else
+        for t in ["cancel my netflix subscription", "cancel the meeting at 3", "undo the last edit in word", "stop the download", "stop the music"] {
+            assert!(!matches!(guard(t, nothing(CANT)), Action::Cancel), "{t}");
+            assert!(!matches!(guard(t, Action::Cancel), Action::Cancel), "{t}: the model said cancel");
+        }
+        for t in ["nvm", "forget it", "i changed my mind about the restart", "scrap the whole thing"] {
+            assert_eq!(guard(t, Action::Cancel), Action::Cancel, "{t}: a model's cancel for a real cancel stays");
+        }
+        for t in ["cancel", "cancel that", "cancel the shutdown", "stop the shutdown", "undo that", "please cancel the scheduled restart", "cancel everything", "cancel shutdown at 10:30", "cancel that, i changed my mind"] {
+            assert_eq!(guard(t, nothing(CANT)), Action::Cancel, "{t}");
+        }
+        // a slow PC, said many ways
+        let slow = info(What::Slow);
+        for t in ["pc super slow", "what's slowing down my computer", "my pc's really slow", "my computer's so slow", "games lag on my pc", "my computer stutters a lot", "my laptop is laggin", "my pc takes forever to open apps"] {
+            assert_eq!(guard(t, nothing(CANT)), slow, "{t}");
+        }
+        for t in ["slow down my pc", "make my pc faster", "shut down my pc slowly", "slow down the volume"] {
+            assert_ne!(guard(t, nothing(CANT)), slow, "{t}");
+        }
+        // the crash question no longer names a program "slow" or "if"
+        assert!(!matches!(guard("my pc is slow and keeps freezing", info(What::AppCrashes)), Action::SystemInfo { app: Some(_), .. }));
     }
 
     #[test]
@@ -1050,7 +1233,7 @@ mod tests {
         for (t, a) in [
             ("log off", &off), ("log me out", &off), ("turn the computer back on", &off), ("how do i shut down my pc", &off), ("reinicia en diez minutos", &off), ("i'm going to sleep", &sleep), ("shut", &off),
             ("brightness to 50", &vol(50)), ("set the screen to 40", &vol(40)), ("wake me up at 7", &vol(7)), ("run cmd", &url("https://www.microsoft.com/en-us/download")), ("open my resume.docx", &url("https://example.com/resume.docx")),
-            ("what time is it", &info(What::AppCrashes)), ("why is my pc slow", &info(What::AppCrashes)), ("is a shutdown scheduled", &info(What::SystemCrashes)), ("what's using my cpu", &info(What::TopMemory)), ("how do i close chrome", &Action::CloseApp { app: "Chrome".into(), when: when() }),
+            ("what time is it", &info(What::AppCrashes)), ("is a shutdown scheduled", &info(What::SystemCrashes)), ("what's using my cpu", &info(What::TopMemory)), ("how do i close chrome", &Action::CloseApp { app: "Chrome".into(), when: when() }),
         ] {
             assert_eq!(guard(t, a.clone()), nothing(CANT), "{t}");
         }

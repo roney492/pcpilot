@@ -8,7 +8,7 @@
 //! The chat box is single-line, so a pasted log arrives with its line breaks turned into spaces: no rule relies on lines.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))] // `report_from` is only called on Linux; the tests run it everywhere
 use crate::text::{list_words, times, when_words};
-use chrono::{DateTime, Local};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// The text, and a lower-case copy with the same byte offsets (ASCII only), so a hit in one indexes the other.
@@ -510,8 +510,8 @@ pub struct Inputs {
 }
 
 /// "2026-12-14T10:22:01+0530 host ..." (journalctl -o short-iso): when that line was written.
-pub fn stamp_of(line: &str) -> Option<DateTime<Local>> {
-    DateTime::parse_from_str(line.split_whitespace().next()?, "%Y-%m-%dT%H:%M:%S%z").ok().map(|t| t.with_timezone(&Local))
+pub fn stamp_of(line: &str) -> Option<Timestamp> {
+    jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%z", line.split_whitespace().next()?).ok()?.to_timestamp().ok()
 }
 
 /// Did the boot end the normal way? Its last lines say so when the machine was shut down or restarted.

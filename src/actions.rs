@@ -1,7 +1,8 @@
 //! What pcpilot can do: the action whitelist, prefs, grammar, scheduling, execution and saved state.
 //! `execute()` is the only code that starts a process or changes the PC.
 use crate::text;
-use chrono::{Duration, Local, NaiveDateTime, NaiveTime, Timelike};
+use jiff::civil::{DateTime, Time};
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(windows)]
@@ -49,12 +50,12 @@ pub fn log(line: &str) {
     }
     use io::Write;
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(data_dir().join("pcpilot.log")) {
-        let _ = writeln!(f, "{} {line}", Local::now().format("%Y-%m-%d %H:%M:%S"));
+        let _ = writeln!(f, "{} {line}", ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S"));
     }
 }
 
-pub fn now() -> NaiveDateTime {
-    Local::now().naive_local().with_nanosecond(0).unwrap_or_default()
+pub fn now() -> DateTime {
+    ZonedDateTime::now().datetime().with().subsec_nanosecond(0).build().unwrap_or_default()
 }
 
 /// Runs a program without a shell, a console window or model text on a command line.
@@ -102,6 +103,8 @@ pub enum What {
     AppCrashes,
     /// Whether the PC blue screened or shut down unexpectedly, when and why.
     SystemCrashes,
+    /// Why the PC feels slow: CPU, memory, disk space and the last restart, each judged in plain words.
+    Slow,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -151,7 +154,7 @@ impl Action {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Job {
     pub action: Action,
-    pub fire_at: Option<NaiveDateTime>,
+    pub fire_at: Option<DateTime>,
     /// A shutdown is already pending: abort it first.
     #[serde(default)]
     pub replace: bool,
@@ -222,6 +225,9 @@ pub struct Prefs {
     /// Added in 0.5.0: talk to PC Pilot. Off until the user switches it on (it needs the voice pack too).
     #[serde(default)]
     pub voice: bool,
+    /// Added in 0.7.0: the optional second opinion from Claude (claude.rs). Off until the user switches it on and gives a key.
+    #[serde(default)]
+    pub claude: bool,
 }
 
 fn yes() -> bool {
@@ -240,6 +246,7 @@ impl Default for Prefs {
             button: true,
             button_pos: None,
             voice: false,
+            claude: false,
         }
     }
 }
@@ -316,6 +323,7 @@ fn not_here(a: &Action) -> Option<&'static str> {
     match a {
         Action::CloseApp { .. } => Some("Closing apps isn't available on Linux yet."),
         Action::SystemInfo { what: What::Network | What::TopNetwork, .. } => Some("Network questions aren't available on Linux yet."),
+        Action::SystemInfo { what: What::Slow, .. } => Some("The slow-PC check isn't available on Linux yet."),
         _ => None,
     }
 }
@@ -335,7 +343,7 @@ const G_URL: &str = r#"url ::= "{\"action\":\"open_url\",\"url\":\"https://" [a-
 const G_VOLUME: &str = r#"volume ::= "{\"action\":\"set_volume\",\"level\":" level when "}"
 level ::= "100" | [1-9]?[0-9]
 "#;
-const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))? | "network\"" | "top_network\"" (",\"count\":" ("10" | [1-9]))? | "app_crashes\"" (",\"app\":\"" [A-Za-z0-9 ._+-]{1,30} "\"")? | "system_crashes\"") "}"
+const G_INFO: &str = r#"info ::= "{\"action\":\"system_info\",\"what\":\"" ("disk\"" (",\"drive\":\"" [A-Z] "\"")? | "memory\"" | "battery\"" | "boot_time\"" | "top_memory\"" (",\"count\":" ("10" | [1-9]))? | "network\"" | "top_network\"" (",\"count\":" ("10" | [1-9]))? | "app_crashes\"" (",\"app\":\"" [A-Za-z0-9 ._+-]{1,30} "\"")? | "system_crashes\"" | "slow\"") "}"
 "#;
 const G_WHEN_ON: &str = r#"when ::= ("," "\"at\":\"" hh ":" mm "\"" | "," "\"in_minutes\":" int)?
 hh ::= [01][0-9] | "2" [0-3]
@@ -372,18 +380,18 @@ pub fn build_grammar(p: &Prefs) -> String {
 // ---------- times ----------
 
 /// The model gives HH:MM or minutes; this picks the actual moment. None means "now".
-pub fn resolve_when(now: NaiveDateTime, w: &When) -> Option<NaiveDateTime> {
+pub fn resolve_when(now: DateTime, w: &When) -> Option<DateTime> {
     if let Some(at) = &w.at {
         let (h, m) = at.split_once(':')?;
-        let t = NaiveTime::from_hms_opt(h.parse().ok()?, m.parse().ok()?, 0)?;
-        let today = now.date().and_time(t);
-        return Some(if today > now { today } else { today + Duration::days(1) });
+        let t = Time::new(h.parse().ok()?, m.parse().ok()?, 0, 0).ok()?;
+        let today = now.date().to_datetime(t);
+        return Some(if today > now { today } else { today + 1.days() });
     }
     let n = w.in_minutes.filter(|n| *n > 0)?.min(1440);
     // To the nearest minute (not truncated), so "in 30 minutes" is never shown as "in 29 minutes".
-    let t = (now + Duration::minutes(n as i64)).with_nanosecond(0)?;
-    let t = if t.second() > 30 { t + Duration::seconds(60 - t.second() as i64) } else { t.with_second(0)? };
-    Some(if t > now { t } else { t + Duration::minutes(1) })
+    let t = (now + (n as i64).minutes()).with().subsec_nanosecond(0).build().ok()?;
+    let t = if t.second() > 30 { t + (60 - t.second() as i64).seconds() } else { t.with().second(0).build().ok()? };
+    Some(if t > now { t } else { t + 1.minutes() })
 }
 
 // ---------- installed apps ----------
@@ -466,7 +474,7 @@ fn short(a: &Action) -> String {
 }
 
 /// (title, detail) for the confirm card. Built from resolved values, never from model prose.
-pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
+pub fn describe(job: &Job, now: DateTime) -> (String, String) {
     let title = match &job.action {
         Action::Shutdown { .. } => "Shut down this PC?".into(),
         Action::Restart { .. } => "Restart this PC?".into(),
@@ -483,11 +491,12 @@ pub fn describe(job: &Job, now: NaiveDateTime) -> (String, String) {
             What::BootTime => "Check when this PC started?".into(),
             What::Network | What::TopNetwork => "Check the network?".into(),
             What::AppCrashes | What::SystemCrashes => "Check the crash history?".into(),
+            What::Slow => "Check why this PC is slow?".into(),
         },
         Action::Cancel | Action::Nothing { .. } => String::new(),
     };
     let detail = match job.fire_at {
-        Some(t) => format!("{} · {}", text::when_phrase(now, t), text::humanize_duration((t - now).num_seconds())),
+        Some(t) => format!("{} · {}", text::when_phrase(now, t), text::humanize_duration(t.duration_since(now).as_secs())),
         None => match &job.action {
             Action::Shutdown { .. } | Action::Restart { .. } => "It starts in 30 seconds, and you can cancel before then.".into(),
             Action::Sleep { .. } => "Your open work stays as it is.".into(),
@@ -539,13 +548,13 @@ pub struct Pending {
     pub id: u64,
     pub job: Job,
     pub kind: Kind,
-    pub fire_at: NaiveDateTime,
+    pub fire_at: DateTime,
 }
 
 impl Pending {
-    pub fn label(&self, now: NaiveDateTime) -> String {
+    pub fn label(&self, now: DateTime) -> String {
         let what = short(&self.job.action);
-        let secs = (self.fire_at - now).num_seconds();
+        let secs = self.fire_at.duration_since(now).as_secs();
         if self.kind == Kind::Shutdown && secs < 60 {
             return format!("Pending: {what} in {} seconds", secs.max(0));
         }
@@ -596,6 +605,12 @@ pub struct Msg {
     pub card: Option<Card>,
     #[serde(default)]
     pub rows: Vec<Row>,
+    /// The coloured card for a troubleshooting answer (see report.rs).
+    #[serde(default)]
+    pub report: Option<crate::report::Report>,
+    /// An offer to ask Claude about this answer (claude.rs). Not saved.
+    #[serde(skip)]
+    pub ask: Option<crate::claude::Offer>,
     #[serde(default)]
     pub open_settings: bool,
     /// Animation start (egui time). Not saved: old messages are fully shown.
@@ -634,7 +649,7 @@ impl State {
                 }
             }
         }
-        s.pending.retain(|p| p.fire_at > t - Duration::minutes(1));
+        s.pending.retain(|p| p.fire_at > t - 1.minutes());
         s
     }
 
@@ -660,13 +675,13 @@ pub enum Plan {
     Card { job: Job, title: String, detail: String, ask: bool },
 }
 
-pub fn plan(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime) -> Plan {
+pub fn plan(a: Action, prefs: &Prefs, state: &State, now: DateTime) -> Plan {
     plan_with(a, prefs, state, now, false)
 }
 
 /// `from_voice`: a word the recogniser got wrong must never act by itself, so everything that changes something asks,
 /// whatever the tool's "do it without asking" setting says. Read-only questions are answered at once.
-pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: NaiveDateTime, from_voice: bool) -> Plan {
+pub fn plan_with(a: Action, prefs: &Prefs, state: &State, now: DateTime, from_voice: bool) -> Plan {
     if let Some(why) = prefs.why_off(&a) {
         // nothing in Settings would change what this system cannot do, so that is a plain answer
         return if not_here(&a) == Some(why) { Plan::Reply(why.to_string()) } else { Plan::Disabled(why.to_string()) };
@@ -737,6 +752,7 @@ pub struct Outcome {
     pub text: String,
     pub data: Value,
     pub rows: Vec<Row>,
+    pub report: Option<crate::report::Report>,
     pub pending: Option<Pending>,
     /// Read-only answers show as a plain message, not as a card.
     pub is_answer: bool,
@@ -748,23 +764,24 @@ pub fn execute(job: &Job, prefs: &Prefs) -> Result<Outcome, ExecErr> {
         return Err(ExecErr { code: "tool_disabled", text: why.into() });
     }
     let t = now();
-    let id = Local::now().timestamp_millis() as u64;
-    let scheduled = |text_when: NaiveDateTime| {
+    let id = Timestamp::now().as_millisecond() as u64;
+    let scheduled = |text_when: DateTime| {
         format!("Done. Scheduled for {}. You can cancel it any time.", text::mid_sentence(&text::when_phrase(t, text_when)))
     };
     match (&job.action, job.fire_at) {
         (Action::SystemInfo { what, drive, count, app }, _) => {
             let (text, data, rows) = system_info(*what, drive.as_deref(), *count, app.as_deref())?;
-            Ok(Outcome { text, data, rows, is_answer: true, ..Default::default() })
+            let report = crate::report::build(*what, &data);
+            Ok(Outcome { text, data, rows, report, is_answer: true, ..Default::default() })
         }
         (Action::Shutdown { .. } | Action::Restart { .. }, when) => {
             let restart = matches!(job.action, Action::Restart { .. });
-            let secs = when.map_or(30, |w| (w - t).num_seconds().clamp(1, 86_400));
+            let secs = when.map_or(30, |w| w.duration_since(t).as_secs().clamp(1, 86_400));
             if job.replace {
                 let _ = abort_power();
             }
             schedule_power(restart, secs).map_err(|e| ExecErr::failed(&e))?;
-            let fire_at = when.unwrap_or(t + Duration::seconds(secs));
+            let fire_at = when.unwrap_or(t + secs.seconds());
             let text = match when {
                 Some(w) => scheduled(w),
                 None => "Done. It starts in 30 seconds. You can cancel it below.".into(),
@@ -884,14 +901,14 @@ fn set_volume(level: u8) -> Result<(), String> {
 /// that form cannot name a date without a locale-specific `/sd`, so "tomorrow" never fired. The XML also
 /// lifts the "only on AC power" default and deletes the task once it has expired. The user's own account, no elevation.
 #[cfg(windows)]
-fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
+fn schedule_task(id: u64, at: DateTime, what: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut args = format!("--do {id}");
     if let Some(d) = std::env::var_os("PCPILOT_DATA_DIR") {
         args += &format!(" --data-dir \"{}\"", d.to_string_lossy()); // test hook: keep the task on the test folder
     }
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let fmt = |t: NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+    let fmt = |t: DateTime| t.strftime("%Y-%m-%dT%H:%M:%S").to_string();
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -906,9 +923,9 @@ fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
   </Settings>
   <Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>
 </Task>"#,
-        esc(&format!("PC Pilot will {what} at {}. Open PC Pilot to cancel it.", at.format("%H:%M"))),
+        esc(&format!("PC Pilot will {what} at {}. Open PC Pilot to cancel it.", at.strftime("%H:%M"))),
         fmt(at),
-        fmt(at + Duration::minutes(10)),
+        fmt(at + 10.minutes()),
         esc(&exe.to_string_lossy()),
         esc(&args)
     );
@@ -1240,6 +1257,63 @@ fn counters_by_program() -> Vec<Row> {
     rows
 }
 
+/// How busy the whole CPU is over about 0.7 s, and each program's share of it (percent of all cores), biggest first.
+#[cfg(windows)]
+fn cpu_by_program() -> (f64, Vec<(String, f64)>) {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Threading::{GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+    // (idle time, all time, pid -> (exe, CPU time used)); Windows counts kernel time to include idle time
+    let sample = || -> (u64, u64, HashMap<u32, (String, u64)>) {
+        let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let _ = unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) };
+        let mut procs = HashMap::new();
+        unsafe {
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut ok = Process32FirstW(snap, &mut pe).is_ok();
+                while ok {
+                    if pe.th32ProcessID != 0
+                        && let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID)
+                    {
+                        let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                        if GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).is_ok() {
+                            let n = pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len());
+                            procs.insert(pe.th32ProcessID, (String::from_utf16_lossy(&pe.szExeFile[..n]), ticks(k) + ticks(u)));
+                        }
+                        let _ = CloseHandle(h);
+                    }
+                    ok = Process32NextW(snap, &mut pe).is_ok();
+                }
+                let _ = CloseHandle(snap);
+            }
+        }
+        (ticks(idle), ticks(kernel) + ticks(user), procs)
+    };
+    let (idle0, all0, before) = sample();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let (idle1, all1, after) = sample();
+    let all = all1.saturating_sub(all0).max(1) as f64;
+    let busy = 100.0 * (1.0 - idle1.saturating_sub(idle0) as f64 / all);
+    let mut by: HashMap<String, (String, f64)> = HashMap::new();
+    let (me, mut mine) = (std::process::id(), 0.0);
+    for (pid, (exe, used)) in &after {
+        let Some((was, then)) = before.get(pid) else { continue }; // started during the sample: no fair share to measure
+        let share = 100.0 * used.saturating_sub(*then) as f64 / all;
+        if *pid == me {
+            mine = share; // measuring costs a little CPU: leave it out of the answer
+        } else if was == exe {
+            by.entry(exe.to_lowercase()).or_insert_with(|| (friendly_name(exe), 0.0)).1 += share;
+        }
+    }
+    let busy = busy - mine;
+    let mut top: Vec<(String, f64)> = by.into_values().filter(|(_, p)| *p >= 0.5).collect();
+    top.sort_by(|a, b| b.1.total_cmp(&a.1));
+    top.truncate(5);
+    (busy.clamp(0.0, 100.0), top)
+}
+
 #[cfg(windows)]
 fn toolhelp_by_program() -> Vec<Row> {
     use windows::Win32::Foundation::CloseHandle;
@@ -1366,18 +1440,18 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
         }
         What::BootTime => {
             let up = uptime_secs();
-            let t = Local::now();
-            let boot = (t - Duration::seconds(up)).naive_local();
+            let t = ZonedDateTime::now();
+            let boot = (&t - up.seconds()).datetime();
             let when = text::inline_when(&text::when_phrase(now(), boot));
             let mut text = format!("This PC last started {when}, {}.", text::ago_words(up));
             if fast_startup_on() {
                 text += " Fast Startup is on, so Shut down doesn't reset this. Restart does.";
             }
-            let iso = (t - Duration::seconds(up)).format("%Y-%m-%dT%H:%M:%S%:z").to_string();
+            let iso = (&t - up.seconds()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
             Ok((text, json!({"boot_time": iso, "uptime_seconds": up, "fast_startup": fast_startup_on()}), none()))
         }
         #[cfg(not(windows))]
-        What::Network | What::TopNetwork => {
+        What::Network | What::TopNetwork | What::Slow => {
             Err(ExecErr::say("Sorry, I can't do that yet.")) // `execute` has already refused these
         }
         #[cfg(target_os = "linux")]
@@ -1389,6 +1463,25 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
         What::Network => {
             let (text, data) = crate::netdiag::diagnose();
             Ok((text, data, none()))
+        }
+        #[cfg(windows)]
+        What::Slow => {
+            let sampler = std::thread::spawn(cpu_by_program); // takes about 0.7 s; the rest is read meanwhile
+            let m = memory()?;
+            let mut top = memory_by_program();
+            top.truncate(5);
+            let disk = disk(None).ok();
+            let (cpu, top_cpu) = sampler.join().unwrap_or((0.0, vec![]));
+            let data = json!({
+                "cpu_percent": cpu.round(),
+                "top_cpu": top_cpu.iter().map(|(n, p)| json!({"name": n, "percent": (p * 10.0).round() / 10.0})).collect::<Vec<_>>(),
+                "memory_percent": text::pct(m.used, m.total), "used_bytes": m.used, "total_bytes": m.total,
+                "top": top.iter().map(|r| json!({"name": r.name, "process": r.process, "processes": r.processes, "bytes": r.bytes})).collect::<Vec<_>>(),
+                "disk_drive": disk.as_ref().map(|d| d.1.clone()), "disk_free_bytes": disk.as_ref().map(|d| d.2), "disk_total_bytes": disk.as_ref().map(|d| d.3),
+                "uptime_days": uptime_secs() as f64 / 86_400.0, "fast_startup": fast_startup_on(),
+            });
+            let text = crate::report::build(What::Slow, &data).map(|r| crate::report::plain(&r)).unwrap_or_default();
+            Ok((text, data, top))
         }
         #[cfg(windows)]
         What::TopNetwork => {
@@ -1437,11 +1530,21 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
-    fn dt(d: u32, h: u32, m: u32, s: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, s).unwrap()
+    fn dt(d: u32, h: u32, m: u32, s: u32) -> DateTime {
+        jiff::civil::date(2026, 12, d as i8).at(h as i8, m as i8, s as i8, 0)
     }
+    #[test]
+    fn times_in_state_json_keep_the_format_chrono_wrote() {
+        // state.json files written before the move from chrono to jiff must still load, and new ones must look the same.
+        let t: DateTime = serde_json::from_str("\"2026-12-14T04:00:00\"").unwrap();
+        assert_eq!(t, dt(14, 4, 0, 0));
+        assert_eq!(serde_json::to_string(&t).unwrap(), "\"2026-12-14T04:00:00\"");
+        let fraction: DateTime = serde_json::from_str("\"2026-12-14T04:00:00.123456789\"").unwrap();
+        assert_eq!(fraction.date(), t.date());
+        assert!(serde_json::from_str::<DateTime>("\"14/12/2026 04:00\"").is_err());
+    }
+
     fn at(s: &str) -> When {
         When { at: Some(s.into()), in_minutes: None }
     }
@@ -1506,12 +1609,12 @@ mod tests {
     fn cancelling_updates_the_done_card() {
         unsafe { std::env::set_var("PCPILOT_DRY_RUN", "1") };
         let t = now();
-        let job = Job { action: Action::Shutdown { when: at("04:00") }, fire_at: Some(t + Duration::hours(1)), replace: false };
-        let card = |state| Msg { id: 1, who: Who::Bot, text: String::new(), card: Some(Card { job: job.clone(), title: "Shut down this PC?".into(), detail: String::new(), state }), rows: vec![], open_settings: false, born: None };
+        let job = Job { action: Action::Shutdown { when: at("04:00") }, fire_at: Some(t + 1.hours()), replace: false };
+        let card = |state| Msg { id: 1, who: Who::Bot, text: String::new(), card: Some(Card { job: job.clone(), title: "Shut down this PC?".into(), detail: String::new(), state }), rows: vec![], report: None, ask: None, open_settings: false, born: None };
         let mk = || {
             let mut st = State::default();
             st.convs.push(Conv { id: 1, title: "x".into(), msgs: vec![card(CardState::Done("Done.".into()))] });
-            add_pending(&mut st, Pending { id: 7, job: job.clone(), kind: Kind::Shutdown, fire_at: t + Duration::hours(1) });
+            add_pending(&mut st, Pending { id: 7, job: job.clone(), kind: Kind::Shutdown, fire_at: t + 1.hours() });
             st
         };
         let state_of = |st: &State| st.convs[0].msgs[0].card.as_ref().unwrap().state.clone();
@@ -1523,7 +1626,7 @@ mod tests {
         assert_eq!(cancel_all(&mut st), 1); // the spoken "cancel"
         assert_eq!(state_of(&st), CardState::Undone);
         let mut st = mk();
-        add_pending(&mut st, Pending { id: 8, job: Job { replace: true, ..job.clone() }, kind: Kind::Shutdown, fire_at: t + Duration::hours(2) }); // replaced
+        add_pending(&mut st, Pending { id: 8, job: Job { replace: true, ..job.clone() }, kind: Kind::Shutdown, fire_at: t + 2.hours() }); // replaced
         assert_eq!(state_of(&st), CardState::Undone);
     }
 
@@ -1704,7 +1807,7 @@ mod tests {
         // dry run: cancel_one only prints
         unsafe { std::env::set_var("PCPILOT_DRY_RUN", "1") };
         let t = now();
-        let mk = |id, action| Pending { id, job: Job { action, fire_at: Some(t + Duration::hours(1)), replace: false }, kind: Kind::Task, fire_at: t + Duration::hours(1) };
+        let mk = |id, action| Pending { id, job: Job { action, fire_at: Some(t + 1.hours()), replace: false }, kind: Kind::Task, fire_at: t + 1.hours() };
         let mut st = State::default();
         st.pending.push(mk(1, Action::LaunchApp { app: "Notepad".into(), when: mins(60) }));
         st.pending.push(mk(2, Action::OpenUrl { url: "https://example.com".into(), when: mins(60) }));
@@ -1746,7 +1849,7 @@ mod tests {
         let mut p = Prefs::default();
         p.tools.power.confirm = Confirm::Allow;
         let t = now();
-        let job = Job { action: Action::Shutdown { when: mins(60) }, fire_at: Some(t + Duration::minutes(60)), replace: false };
+        let job = Job { action: Action::Shutdown { when: mins(60) }, fire_at: Some(t + 60.minutes()), replace: false };
         let out = execute(&job, &p).ok().expect("scheduled");
         let pending = out.pending.expect("pending item");
         assert_eq!(pending.kind, Kind::Shutdown);

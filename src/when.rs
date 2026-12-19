@@ -2,7 +2,8 @@
 //! down is read here and the model's is only used for wording this does not know.
 //! ponytail: English only and one time per sentence; anything else returns None and the model's answer stands.
 use crate::actions::{When, resolve_when};
-use chrono::{Datelike, Duration, NaiveDateTime};
+use jiff::ToSpan;
+use jiff::civil::DateTime;
 
 const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -143,7 +144,7 @@ pub fn stated(w: &[String], power: bool, model: &When) -> Option<When> {
 }
 
 /// The sentence asks for more than one go within 24 hours: "every day", "in 3 days", "on friday", "tomorrow" with no hour.
-pub fn out_of_reach(w: &[String], power: bool, when: &When, now: NaiveDateTime) -> bool {
+pub fn out_of_reach(w: &[String], power: bool, when: &When, now: DateTime) -> bool {
     if when.in_minutes.is_some_and(|n| n > 1440) {
         return true;
     }
@@ -167,11 +168,11 @@ pub fn out_of_reach(w: &[String], power: bool, when: &When, now: NaiveDateTime) 
         let ahead = match x {
             "tomorrow" | "tmrw" | "tomorow" | "tommorow" | "tommorrow" => 1 + (prev == "after" && w[..i].iter().any(|d| d == "day")) as i64,
             _ if weekday.is_some() && (power || matches!(prev, "on" | "this" | "by") || matches!(next, "at" | "morning" | "afternoon" | "evening" | "night")) => {
-                (weekday.unwrap_or(0) as i64 - now.weekday().num_days_from_monday() as i64).rem_euclid(7)
+                (weekday.unwrap_or(0) as i64 - now.weekday().to_monday_zero_offset() as i64).rem_euclid(7)
             }
             _ => continue,
         };
-        day = Some(now.date() + Duration::days(ahead));
+        day = Some(now.date() + ahead.days());
     }
     day.is_some() && resolve_when(now, when).map(|t| t.date()) != day
 }
@@ -179,7 +180,6 @@ pub fn out_of_reach(w: &[String], power: bool, when: &When, now: NaiveDateTime) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
     fn at(s: &str) -> When {
         When { at: Some(s.into()), in_minutes: None }
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn what_24_hours_cannot_reach_is_noticed() {
-        let now = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap().and_hms_opt(15, 0, 0).unwrap(); // a Monday
+        let now = jiff::civil::date(2026, 12, 14).at(15, 0, 0, 0); // a Monday
         for (t, when) in [
             ("restart in 48 hours", When { at: None, in_minutes: Some(2880) }), ("shut down on friday at 6pm", at("18:00")), ("shut down friday", When::default()), ("shut down next week", When::default()), ("shut down every day at 11pm", at("23:00")),
             ("restart every night at 2am", at("02:00")), ("shut down the day after tomorrow at 9am", at("09:00")), ("shut down tomorrow at 10pm", at("22:00")), ("shut down tomorrow", When::default()), ("shut down on the 20th at 5pm", at("17:00")), ("shut down daily", When::default()),

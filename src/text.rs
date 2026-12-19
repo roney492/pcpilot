@@ -1,5 +1,7 @@
 //! Every user-visible string is shaped here: sentence case, natural times, durations in words.
-use chrono::{DateTime, Local, NaiveDateTime, NaiveTime, Timelike};
+use jiff::civil::{DateTime, Time};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
 pub fn capitalise_first(s: &str) -> String {
     let mut c = s.chars();
@@ -75,21 +77,21 @@ pub fn ago_words(secs: i64) -> String {
 }
 
 /// Plain 12-hour clock, also the fallback when Windows cannot format.
-pub fn plain_time(t: NaiveTime) -> String {
+pub fn plain_time(t: Time) -> String {
     let (h, m) = (t.hour(), t.minute());
     format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, m, if h < 12 { "am" } else { "pm" })
 }
 
 /// The clock as GNOME shows it: 24-hour when the desktop says so.
 #[cfg(target_os = "linux")]
-pub fn fmt_time(t: NaiveTime) -> String {
+pub fn fmt_time(t: Time) -> String {
     static H24: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *H24.get_or_init(|| crate::linux::gsetting("clock-format").is_some_and(|v| v == "24h")) { t.format("%H:%M").to_string() } else { plain_time(t) }
+    if *H24.get_or_init(|| crate::linux::gsetting("clock-format").is_some_and(|v| v == "24h")) { t.strftime("%H:%M").to_string() } else { plain_time(t) }
 }
 
 /// The clock in the user's Windows regional format ("4:00 am" or "04:00").
 #[cfg(windows)]
-pub fn fmt_time(t: NaiveTime) -> String {
+pub fn fmt_time(t: Time) -> String {
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
     use windows::core::PCWSTR;
@@ -100,17 +102,17 @@ pub fn fmt_time(t: NaiveTime) -> String {
 }
 
 /// "Today at 9:30 pm", "Tomorrow at 4:00 am", "Monday 14 Dec at 4:00 am".
-pub fn when_phrase_with(now: NaiveDateTime, at: NaiveDateTime, clock: impl Fn(NaiveTime) -> String) -> String {
-    let days = (at.date() - now.date()).num_days();
+pub fn when_phrase_with(now: DateTime, at: DateTime, clock: impl Fn(Time) -> String) -> String {
+    let days = (at.date() - now.date()).get_days();
     let day = match days {
         0 => "Today".to_string(),
         1 => "Tomorrow".to_string(),
-        _ => at.format("%A %-d %b").to_string(),
+        _ => at.strftime("%A %-d %b").to_string(),
     };
     format!("{day} at {}", clock(at.time()))
 }
 
-pub fn when_phrase(now: NaiveDateTime, at: NaiveDateTime) -> String {
+pub fn when_phrase(now: DateTime, at: DateTime) -> String {
     when_phrase_with(now, at, fmt_time)
 }
 
@@ -266,14 +268,19 @@ pub fn edit_distance(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// "today at 9:30 AM", "yesterday at ...", "on Tuesday 10 Dec at ...": when something happened, for crash answers.
-pub fn when_words(t: DateTime<Local>) -> String {
-    let (now, at) = (Local::now().naive_local(), t.naive_local());
+pub fn when_words(t: Timestamp) -> String {
+    let (now, at) = (ZonedDateTime::now().datetime(), t.to_zoned_datetime(TimeZone::system()).datetime());
     let clock = fmt_time(at.time());
-    match (now.date() - at.date()).num_days() {
+    match (now.date() - at.date()).get_days() {
         0 => format!("today at {clock}"),
         1 => format!("yesterday at {clock}"),
-        _ => format!("on {} at {clock}", at.format("%A %-d %b")),
+        _ => format!("on {} at {clock}", at.strftime("%A %-d %b")),
     }
+}
+
+/// "2026-12-14T10:15:30+05:30": the local time, for the `--json` output.
+pub fn local_iso(t: Timestamp) -> String {
+    t.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 /// "once", "twice", "5 times".
@@ -297,7 +304,6 @@ pub fn list_words(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
     #[test]
     fn garbled_command_words_are_fixed_and_real_words_are_not() {
@@ -321,8 +327,8 @@ mod tests {
     }
 
 
-    fn dt(d: u32, h: u32, m: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, 0).unwrap()
+    fn dt(d: u32, h: u32, m: u32) -> DateTime {
+        jiff::civil::date(2026, 12, d as i8).at(h as i8, m as i8, 0, 0)
     }
 
     #[test]
@@ -414,7 +420,7 @@ mod tests {
 
     #[test]
     fn plain_clock() {
-        assert_eq!(plain_time(NaiveTime::from_hms_opt(0, 5, 0).unwrap()), "12:05 am");
-        assert_eq!(plain_time(NaiveTime::from_hms_opt(16, 0, 0).unwrap()), "4:00 pm");
+        assert_eq!(plain_time(Time::constant(0, 5, 0, 0)), "12:05 am");
+        assert_eq!(plain_time(Time::constant(16, 0, 0, 0)), "4:00 pm");
     }
 }

@@ -843,6 +843,71 @@ pub fn bubble<R>(ui: &mut Ui, p: &Pal, inner: impl FnOnce(&mut Ui) -> R) -> Inne
     Frame::new().fill(p.card).stroke(Stroke::new(1.0, p.border)).corner_radius(14).inner_margin(Margin::same(16)).show(ui, inner)
 }
 
+/// The coloured card of a troubleshooting answer: a verdict pill, one row per measured fact (status dot, value and bar in
+/// the status colour, a plain-words note) and what to try. The colour is never the only signal: every row also reads
+/// "Needs attention" or "Worth a look" to a screen reader, and the pill says it in words.
+pub fn report_card(ui: &mut Ui, p: &Pal, r: &crate::report::Report, grow: f32) {
+    use crate::report::Level;
+    let tint = |l: Level| match l {
+        Level::Good => p.ok,
+        Level::Watch => p.warn,
+        Level::Bad => p.danger,
+    };
+    let w = ui.available_width().max(300.0);
+    let (head, hr) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    hr.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}: {}", r.title, r.level.word())));
+    {
+        let pa = ui.painter();
+        pa.text(head.left_center(), Align2::LEFT_CENTER, &r.title, semibold(13.0), p.muted);
+        let c = tint(r.level);
+        let g = pa.layout_no_wrap(r.level.word().to_string(), semibold(12.5), c);
+        let pill = Rect::from_min_size(pos2(head.right() - g.size().x - 24.0, head.center().y - g.size().y / 2.0 - 4.0), g.size() + vec2(24.0, 8.0));
+        pa.rect_filled(pill, pill.height() / 2.0, c.gamma_multiply(0.16));
+        pa.circle_filled(pos2(pill.left() + 11.0, pill.center().y), 3.5, c);
+        pa.galley(pos2(pill.left() + 19.0, pill.top() + 4.0), g, c);
+    }
+    let n = r.findings.len() as f32;
+    for (i, f) in r.findings.iter().enumerate() {
+        let note = (!f.note.is_empty()).then(|| ui.painter().layout(f.note.clone(), FontId::proportional(12.5), p.muted, w - 18.0));
+        let h = 26.0 + if f.fraction.is_some() { 15.0 } else { 0.0 } + note.as_ref().map_or(0.0, |g| g.size().y + 2.0) + 10.0;
+        let (rect, rr) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        rr.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}: {}. {}. {}", f.label, f.value, f.level.word_for_row(), f.note)));
+        let pa = ui.painter();
+        let c = tint(f.level);
+        pa.circle_filled(rect.left_top() + vec2(5.0, 12.0), 4.5, c);
+        pa.text(rect.left_top() + vec2(18.0, 3.0), Align2::LEFT_TOP, &f.label, FontId::proportional(14.0), p.text);
+        pa.text(rect.right_top() + vec2(0.0, 3.0), Align2::RIGHT_TOP, &f.value, semibold(14.0), c);
+        let mut y = 26.0;
+        if let Some(fr) = f.fraction {
+            let bar = Rect::from_min_size(rect.left_top() + vec2(18.0, y), vec2(w - 18.0, 7.0));
+            pa.rect_filled(bar, 3.5, p.border);
+            // the bars grow in one after another, like the memory bars
+            let each = ((grow * (n + 1.5) - i as f32) / 1.5).clamp(0.0, 1.0);
+            let each = 1.0 - (1.0 - each).powi(3);
+            let len = (bar.width() * fr.max(0.02)).max(7.0) * each;
+            if len > 0.5 {
+                pa.rect_filled(Rect::from_min_size(bar.min, vec2(len, 7.0)), 3.5, c.gamma_multiply((len / 7.0).clamp(0.0, 1.0)));
+            }
+            y += 15.0;
+        }
+        if let Some(g) = note {
+            pa.galley(rect.left_top() + vec2(18.0, y + 2.0), g, p.muted);
+        }
+    }
+    if !r.tips.is_empty() {
+        ui.add_space(4.0);
+        label_caps(ui, "What to try", p);
+        for t in &r.tips {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (d, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+                ui.painter().circle_filled(d.center(), 3.0, p.accent_ink);
+                label(ui, second(t, p));
+            });
+        }
+    }
+}
+
 /// A vertical scroll area that says there is more below: a thin always-visible bar and a fade at the bottom edge.
 /// `to_bottom` jumps to the end (used by the screenshot scene that shows the last cards).
 pub fn scroll_with_fade(ui: &mut Ui, p: &Pal, to_bottom: bool, add: impl FnOnce(&mut Ui)) {
@@ -1236,6 +1301,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_report_card_draws_every_row_in_both_themes() {
+        let slow = serde_json::json!({"cpu_percent": 91.0, "top_cpu": [{"name": "Chrome", "percent": 60.0}], "memory_percent": 93.0, "top": [{"name": "Chrome", "bytes": 6_552_000_000u64, "processes": 64}],
+            "disk_free_bytes": 9u64 << 30, "disk_total_bytes": 500u64 << 30, "disk_drive": "C", "uptime_days": 30.0, "fast_startup": true});
+        let net = serde_json::json!({"connected": false, "verdict": "wifi_off", "headline": "Wi-Fi is switched off.", "wifi_present": true, "wifi_nearby": 0, "wifi_saved": 2});
+        let reports = [crate::report::build(crate::actions::What::Slow, &slow).unwrap(), crate::report::build(crate::actions::What::Network, &net).unwrap()];
+        for dark in [true, false] {
+            let p = Pal::new(dark);
+            let ctx = Context::default();
+            install_fonts(&ctx);
+            for r in &reports {
+                for grow in [0.0, 0.5, 1.0] {
+                    let mut height = 0.0;
+                    for _ in 0..2 {
+                        // the second frame is the one with the fonts installed
+                        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 900.0))), ..Default::default() };
+                        ctx.run_ui(input, |ui| {
+                            let top = ui.cursor().top();
+                            report_card(ui, &p, r, grow);
+                            height = ui.cursor().top() - top;
+                        })
+                        .drop_without_applying_deltas();
+                    }
+                    let rows = r.findings.len() as f32;
+                    assert!(height >= 30.0 + rows * 30.0, "{}: {height} px for {rows} rows", r.title);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn text_contrast_meets_wcag_in_both_themes() {
         for dark in [true, false] {
             let p = Pal::new(dark);
@@ -1258,7 +1353,7 @@ mod tests {
                 assert!(c >= 4.5, "{name}: button text on {n} is {c:.2}:1");
             }
             // status colours as text on a card, and amber on its strip
-            for (fg, n) in [(p.ok, "ok"), (p.danger, "danger")] {
+            for (fg, n) in [(p.ok, "ok"), (p.warn, "amber"), (p.danger, "danger")] { // the report card prints values in these
                 let c = contrast(fg, p.card);
                 assert!(c >= 4.5, "{name}: {n} on card is {c:.2}:1");
             }

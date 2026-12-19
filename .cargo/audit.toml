@@ -1,0 +1,13 @@
+# cargo-audit config, read by `cargo audit` and by rustsec/audit-check in .github/workflows/audit.yml.
+# Every entry is an "unmaintained" notice, not a vulnerability. Re-check each one when eframe changes.
+
+[advisories]
+ignore = [
+    # Linux only, through eframe -> egui-winit -> accesskit_winit -> accesskit_unix -> zbus (D-Bus).
+    # Not in the Windows build. No eframe release (0.38.1 included) drops it yet.
+    "RUSTSEC-2026-0370", # zvariant
+    "RUSTSEC-2026-0371", # zbus_names
+    "RUSTSEC-2026-0372", # zvariant_derive
+    # Linux/Wayland only, through eframe -> winit -> sctk-adwaita -> ab_glyph -> owned_ttf_parser.
+    "RUSTSEC-2026-0192", # ttf-parser
+]

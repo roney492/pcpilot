@@ -3,7 +3,7 @@
 //! crashes and hangs, blue screens, unexpected shutdowns, planned restarts, and disk and hardware errors. Read only, and it
 //! needs no administrator rights. Only names, codes and times leave the logs: no file paths, no user names.
 use crate::text::{list_words, times, when_words}; // shared with the Linux crash history (`linuxlog.rs`)
-use chrono::{DateTime, Local};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -14,7 +14,7 @@ const MAX: usize = 400;
 
 /// One event: when, its number, who wrote it, and its data fields (name if it has one, value).
 struct Ev {
-    when: DateTime<Local>,
+    when: Timestamp,
     id: u32,
     data: Vec<(String, String)>,
 }
@@ -56,7 +56,7 @@ fn unescape(s: &str) -> String {
 }
 
 fn parse(xml: &str) -> Option<Ev> {
-    let when = DateTime::parse_from_rfc3339(attr(xml, "TimeCreated", "SystemTime")?).ok()?.with_timezone(&Local);
+    let when: Timestamp = attr(xml, "TimeCreated", "SystemTime")?.parse().ok()?;
     let id = inner(xml, "EventID")?.trim().parse().ok()?;
     let mut data = Vec::new();
     let mut rest = xml;
@@ -206,7 +206,7 @@ struct AppRow {
     name: String,
     crashes: usize,
     hangs: usize,
-    last: Option<DateTime<Local>>,
+    last: Option<Timestamp>,
     module: String,
     code: String,
     version: String,
@@ -248,7 +248,7 @@ fn app_sentence(r: &AppRow) -> String {
         (c, 0) => format!("crashed {}", times(c)),
         (c, h) => format!("crashed {} and stopped responding {}", times(c), times(h)),
     };
-    s += &format!("{} {what} in the last {DAYS} days, most recently {}.", r.name, when_words(r.last.unwrap_or_else(Local::now)));
+    s += &format!("{} {what} in the last {DAYS} days, most recently {}.", r.name, when_words(r.last.unwrap_or_else(Timestamp::now)));
     if r.crashes > 0 {
         let why = exception_words(&r.code);
         let place = if r.module.is_empty() || r.module.eq_ignore_ascii_case("unknown") {
@@ -285,7 +285,7 @@ fn app_sentence(r: &AppRow) -> String {
 // ---- the PC ----
 
 struct Down {
-    when: DateTime<Local>,
+    when: Timestamp,
     /// the stop code, when it was a blue screen
     stop: Option<u32>,
     /// it went down while going to sleep or waking up
@@ -300,7 +300,7 @@ fn unexpected_shutdowns(power: &[Ev], bugchecks: &[Ev]) -> Vec<Down> {
     for e in power.iter().filter(|e| e.id == 41) {
         let mut stop = e.named("BugcheckCode").and_then(bugcheck_code).filter(|c| *c != 0);
         if stop.is_none() {
-            stop = bugchecks.iter().find(|b| (b.when - e.when).num_seconds().abs() < 600).and_then(|b| bugcheck_code(b.d(0)));
+            stop = bugchecks.iter().find(|b| b.when.duration_since(e.when).as_secs().abs() < 600).and_then(|b| bugcheck_code(b.d(0)));
         }
         let sleeping = e.named("SleepInProgress").is_some_and(|s| s != "0" && !s.is_empty());
         let held = e.named("LongPowerButtonPressDetected") == Some("true");
@@ -308,8 +308,8 @@ fn unexpected_shutdowns(power: &[Ev], bugchecks: &[Ev]) -> Vec<Down> {
     }
     // a 6008 with no 41 near it (the power event is not always written)
     for e in power.iter().filter(|e| e.id == 6008) {
-        if !out.iter().any(|d| (d.when - e.when).num_seconds().abs() < 600) {
-            let stop = bugchecks.iter().find(|b| (b.when - e.when).num_seconds().abs() < 600).and_then(|b| bugcheck_code(b.d(0)));
+        if !out.iter().any(|d| d.when.duration_since(e.when).as_secs().abs() < 600) {
+            let stop = bugchecks.iter().find(|b| b.when.duration_since(e.when).as_secs().abs() < 600).and_then(|b| bugcheck_code(b.d(0)));
             out.push(Down { when: e.when, stop, sleeping: false, held: false });
         }
     }
@@ -376,17 +376,18 @@ pub fn report(scope: Scope, app: Option<&str>) -> (String, Value) {
     let mut rows = app_rows(&events);
     let downs = unexpected_shutdowns(&power, &bugchecks);
     let blue = downs.iter().filter(|d| d.stop.is_some()).count();
-    let week = chrono::Duration::days(7);
-    let recent_down = downs.iter().filter(|d| Local::now() - d.when < week).count();
-    let recent_apps: usize = rows.iter().filter(|r| r.last.is_some_and(|l| Local::now() - l < week)).count();
+    let week = SignedDuration::from_hours(7 * 24);
+    let recent_down = downs.iter().filter(|d| Timestamp::now().duration_since(d.when) < week).count();
+    let recent_apps: usize = rows.iter().filter(|r| r.last.is_some_and(|l| Timestamp::now().duration_since(l) < week)).count();
     let hardware = disk.len() + whea.len();
 
-    let data = json!({
+    let mut data = json!({
         "window_days": DAYS,
         "app_crash_events": events.iter().filter(|e| e.id == 1000).count(),
         "app_hang_events": events.iter().filter(|e| e.id == 1002).count(),
-        "apps": rows.iter().take(10).map(|r| json!({"name": r.name, "crashes": r.crashes, "hangs": r.hangs, "last": r.last.map(|t| t.to_rfc3339()), "module": r.module, "exception": r.code})).collect::<Vec<_>>(),
+        "apps": rows.iter().take(10).map(|r| json!({"name": r.name, "crashes": r.crashes, "hangs": r.hangs, "last": r.last.map(crate::text::local_iso), "module": r.module, "exception": r.code})).collect::<Vec<_>>(),
         "unexpected_shutdowns": downs.len(),
+        "recent_unexpected_shutdowns": recent_down,
         "blue_screens": blue,
         "planned_restarts": planned.len(),
         "disk_errors": disk.len(),
@@ -400,12 +401,14 @@ pub fn report(scope: Scope, app: Option<&str>) -> (String, Value) {
             if let Some(f) = &filter {
                 rows.retain(|r| r.name.to_lowercase().contains(f.as_str()) || f.contains(&r.name.to_lowercase()));
             }
+            // what the text below is about, for the card (the "apps" list above is every program, whatever was asked)
+            data["shown"] = rows.iter().take(5).map(|r| json!({"name": r.name, "crashes": r.crashes, "hangs": r.hangs, "last": r.last.map(crate::text::local_iso), "module": r.module})).collect::<Vec<_>>().into();
             let mut s = match (rows.len(), &filter) {
                 (0, Some(f)) => format!("Windows has no record of {f} crashing or freezing in the last {DAYS} days."),
                 (0, None) => format!("Windows has no record of any app crashing or freezing in the last {DAYS} days."),
                 (1, _) => app_sentence(&rows[0]),
                 _ => {
-                    let items: Vec<String> = rows.iter().take(5).map(|r| format!("{} ({}, last {})", r.name, times(r.crashes + r.hangs), when_words(r.last.unwrap_or_else(Local::now)))).collect();
+                    let items: Vec<String> = rows.iter().take(5).map(|r| format!("{} ({}, last {})", r.name, times(r.crashes + r.hangs), when_words(r.last.unwrap_or_else(Timestamp::now)))).collect();
                     format!("{} apps crashed or stopped responding in the last {DAYS} days: {}.\nThe most recent: {}", rows.len(), list_words(&items), app_sentence(&rows[0]))
                 }
             };

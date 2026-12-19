@@ -13,10 +13,11 @@ $env:PCPILOT_MODEL = "$env:LOCALAPPDATA\pcpilot\model.gguf"   # read-only; or PC
 ## Command line (`pcpilot.exe`, no network API, no socket)
 
 - `--parse "<text>" [--json]`: the action only. `--parse-batch <file>`: one prompt per line, one JSON line each, model loaded once.
+- `--claude "<text>" [--yes] [--json]`: what would be sent to Claude for this sentence; with `--yes` it is sent and the answer shown (needs `ANTHROPIC_API_KEY`, or `PCPILOT_FAKE_CLAUDE=<text>` as a stand-in that sends nothing). It never does anything itself. Error codes: `claude_key_missing`, `claude_failed`.
 - `--run "<text>" [--yes] [--json]`: plan, and with `--yes` do it. Without `--yes` it only shows the confirm text (read-only questions answer at once).
 - `--eval`: the built-in sets (`EVAL` 50, `HELDOUT` 24, `DISABLED` 7 at the last report). Exit 0 only if every prompt in all three sets passes (the "core" score is the first 30 of `EVAL`).
 - `--do <id>` (what Task Scheduler runs), `--download` (1.1 GB; do not run), `--screenshot` (opens a window; see UI.md), `--data-dir <dir>`, `--help`.
-- Env: `PCPILOT_DATA_DIR`, `PCPILOT_DRY_RUN=1`, `PCPILOT_FAKE_MODEL=1` (keyword stand-in `fake_parse`, no model), `PCPILOT_MODEL=<path>`.
+- Env: `PCPILOT_FAKE_CLAUDE`, `ANTHROPIC_API_KEY`, `PCPILOT_DATA_DIR`, `PCPILOT_DRY_RUN=1`, `PCPILOT_FAKE_MODEL=1` (keyword stand-in `fake_parse`, no model), `PCPILOT_MODEL=<path>`.
 - Exit codes: 0 ok, 1 eval failed, 2 bad arguments, 3 model missing, 4 tool switched off, 5 anything else.
 - JSON: `{"ok":true,"action":{..}}` plus, for `--run`, `confirm_text`, `executed`, `dry_run`, `result`, `commands` (the "DRY RUN" lines), or `answer` and `data` for questions. Errors: `{"ok":false,"error":"..","code":".."}` with code `bad_arguments`, `model_missing`, `model_error`, `tool_disabled`, `action_failed` or `download_failed`.
 - The exe is a GUI-subsystem program that borrows the parent console. In PowerShell pipe it (`& $exe ... 2>&1 | Out-String`) so the shell waits, as the harness does.

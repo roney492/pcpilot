@@ -3,6 +3,7 @@
 //! PC Pilot (pcpilot): type what you want your PC to do. A small local model turns it into a whitelisted action.
 mod actions;
 mod autostart;
+mod claude;
 mod download;
 mod llm;
 #[cfg(windows)]
@@ -16,6 +17,7 @@ mod linuxlog;
 mod netdiag;
 #[cfg(windows)]
 mod pill;
+mod report;
 mod speech;
 mod text;
 #[cfg(windows)]
@@ -80,7 +82,7 @@ fn main() {
     if let Some(d) = args.val("--data-dir") {
         unsafe { std::env::set_var("PCPILOT_DATA_DIR", d) }; // set before any thread starts
     }
-    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--download-voice", "--voice-pack", "--help"].iter().any(|f| args.flag(f));
+    let cli = ["--parse", "--parse-batch", "--run", "--eval", "--do", "--download", "--screenshot", "--transcribe", "--hear", "--download-voice", "--voice-pack", "--claude", "--help"].iter().any(|f| args.flag(f));
     #[cfg(windows)]
     if cli {
         attach_console();
@@ -108,6 +110,7 @@ pcpilot --transcribe <file.wav> [--json]   (needs the voice pack; PCPILOT_VOICE_
 pcpilot --hear <file.wav> [--yes] [--json]   (transcribe, then run it as a spoken request: every change asks)\n\
 pcpilot --download-voice   (fetch the voice pack into its folders, each file checked against a pinned sha256)\n\
 pcpilot --voice-pack --json   (what the voice pack is made of, and whether it is in place)\n\
+pcpilot --claude \"<text>\" [--yes] [--json]   (what would be sent to Claude for this sentence; --yes sends it and shows the answer. It never does anything itself)\n\
 pcpilot --eval\n\
 pcpilot --download\n\
 pcpilot --do <id>\n\
@@ -117,7 +120,7 @@ pcpilot --screenshot out.png [--scene NAME] [--theme dark|light] [--size 980x680
   scenes: firstrun firstrun_bottom history chat confirm pending download settings empty memory\n\
           flow start (scripted, need PCPILOT_DATA_DIR) focus (typing after Back/New chat/dismiss) disabled\n\
           anim and animmsg (give a FOLDER instead of out.png: writes frame_0..5.png)\n\
-Environment: PCPILOT_DATA_DIR, PCPILOT_DRY_RUN=1, PCPILOT_FAKE_MODEL=1, PCPILOT_MODEL=<path>";
+Environment: PCPILOT_DATA_DIR, PCPILOT_DRY_RUN=1, PCPILOT_FAKE_MODEL=1, PCPILOT_MODEL=<path>, ANTHROPIC_API_KEY (for --claude), PCPILOT_FAKE_CLAUDE=<text> (stands in for Claude's answer)";
 /// What `--voice` heard after tidying, added to every JSON answer so a test can see it.
 static HEARD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -302,6 +305,12 @@ fn run_cli(args: &Args) -> i32 {
             Err((c, t, e)) => fail(json_mode, c, &t, e),
         };
     }
+    if args.flag("--claude") {
+        return match args.val("--claude") {
+            Some(text) => claude_cli(args, &text, &prefs, json_mode),
+            None => fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --claude \"why is my pc slow\"", 2),
+        };
+    }
     let Some(text) = args.val("--run").or(heard).map(tidy) else { return fail(json_mode, "bad_arguments", "Missing text. Try: pcpilot --run \"open Spotify\"", 2) };
     if voice {
         let _ = HEARD.set(text.clone());
@@ -351,6 +360,52 @@ fn run_cli(args: &Args) -> i32 {
                     emit(json_mode, v, &plain, 0)
                 }
                 Err(e) => fail(json_mode, e.code, &e.text, exit_for(e.code)),
+            }
+        }
+    }
+}
+
+/// `--claude "<text>"`: what PC Pilot would send to Claude for this sentence, and with `--yes` what Claude said. It never does
+/// anything itself: a proposal is shown with its confirm text, and doing it takes a normal `--run`.
+fn claude_cli(args: &Args, text: &str, prefs: &Prefs, json_mode: bool) -> i32 {
+    let action = match parse_text(text, prefs) {
+        Ok((_, a)) => a,
+        Err((c, t, e)) => return fail(json_mode, c, &t, e),
+    };
+    let (kind, sent) = match &action {
+        Action::Nothing { say } if say != llm::TOO_FAR && say != llm::NO_LEVEL => (claude::Kind::Advise, claude::advise_text(text)),
+        Action::SystemInfo { what: What::Slow | What::Network | What::AppCrashes | What::SystemCrashes, .. } => {
+            // the check is read-only; its card is what Claude would explain
+            match execute(&Job { action: action.clone(), fire_at: None, replace: false }, prefs) {
+                Ok(Outcome { report: Some(r), .. }) => (claude::Kind::Explain, claude::explain_text(text, &r)),
+                Ok(_) => return emit(json_mode, json!({"ok": true, "asked": false}), "That answer has no card to explain.", 0),
+                Err(e) => return fail(json_mode, e.code, &e.text, exit_for(e.code)),
+            }
+        }
+        _ => return emit(json_mode, json!({"ok": true, "asked": false}), "PC Pilot understood that itself, so Claude was not asked.", 0),
+    };
+    let kind_name = if kind == claude::Kind::Explain { "explain" } else { "advise" };
+    if !args.flag("--yes") {
+        let plain = format!("Would send to Claude ({}):\n{sent}\nRun again with --yes to send it.", claude::MODEL);
+        return emit(json_mode, json!({"ok": true, "sent": false, "kind": kind_name, "model": claude::MODEL, "would_send": sent}), &plain, 0);
+    }
+    if !claude::available() {
+        return fail(json_mode, "claude_key_missing", "There is no Claude key. Set ANTHROPIC_API_KEY, or save one in Settings.", 5);
+    }
+    match claude::ask_for_real(kind, &sent, &claude::key().unwrap_or_default()) {
+        Err(e) => fail(json_mode, "claude_failed", &e, 5),
+        Ok(claude::Answer::Say(t)) => emit(json_mode, json!({"ok": true, "sent": true, "kind": kind_name, "answer": t}), &t, 0),
+        Ok(claude::Answer::Do(a)) => {
+            let a = llm::guard(text, a); // Claude's proposal meets the same rules as the model's
+            let a_json = serde_json::to_value(&a).unwrap_or_default();
+            match plan_with(a, prefs, &State::load(&data_dir()), now(), true) {
+                Plan::Card { title, detail, .. } => {
+                    let confirm_text = text::confirm_line(&title, &detail);
+                    emit(json_mode, json!({"ok": true, "sent": true, "kind": kind_name, "proposal": a_json, "confirm_text": confirm_text, "executed": false}), &format!("Claude suggested: {confirm_text}\nNothing was done. To do it, run it with --run."), 0)
+                }
+                Plan::Reply(t) => emit(json_mode, json!({"ok": true, "sent": true, "kind": kind_name, "proposal": a_json, "answer": t, "executed": false}), &t, 0),
+                Plan::Disabled(why) => fail(json_mode, "tool_disabled", &why, 4),
+                Plan::Cancel => emit(json_mode, json!({"ok": true, "sent": true, "kind": kind_name, "proposal": a_json, "executed": false}), "Claude suggested cancelling what is pending. Nothing was done.", 0),
             }
         }
     }
@@ -441,6 +496,8 @@ enum Ev {
     Exec { conv: u64, mid: u64, res: Result<Outcome, ExecErr> },
     Shot(std::sync::Arc<ColorImage>),
     Frame(u32, std::sync::Arc<ColorImage>),
+    /// Claude's answer to an offer; `question` is the sentence it was about.
+    Claude { conv: u64, mid: u64, question: String, res: Result<claude::Answer, String> },
 }
 
 enum Act {
@@ -463,6 +520,11 @@ enum Act {
     ClearHistory,
     AskReset,
     Reset(bool),
+    ClaudeOffer(u64, u64),
+    ClaudeSend(u64, u64),
+    ClaudeCancel(u64, u64),
+    /// Settings: true saves the typed key, false forgets the saved one.
+    ClaudeKey(bool),
 }
 
 struct App {
@@ -517,6 +579,10 @@ struct App {
     heard: String,
     /// The next request came from speech: it always asks before it changes anything.
     voice_next: bool,
+    /// Settings, Ask Claude: the key being typed, the last note about it, and whether one is saved.
+    claude_key_input: String,
+    claude_note: Option<String>,
+    claude_has_key: bool,
     voice_req: Option<u64>,
     /// Whether PC Pilot starts at sign-in, as last read or set.
     autostart: bool,
@@ -584,6 +650,9 @@ impl App {
             listener: None,
             heard: String::new(),
             voice_next: false,
+            claude_key_input: String::new(),
+            claude_note: None,
+            claude_has_key: claude::key().is_some(),
             voice_req: None,
             autostart: false,
             hide_in: 0,
@@ -685,9 +754,19 @@ impl App {
         let born = Some(self.ctx.input(|i| i.time));
         self.stick = 40; // keep the newest message in view while it slides in
         if let Some(i) = self.conv_index(conv) {
-            self.state.convs[i].msgs.push(Msg { id, who, text: text.to_string(), card, rows: vec![], open_settings: false, born });
+            self.state.convs[i].msgs.push(Msg { id, who, text: text.to_string(), card, rows: vec![], report: None, ask: None, open_settings: false, born });
         }
         id
+    }
+
+    /// What the person last typed in this chat.
+    fn last_user_text(&self, conv: u64) -> String {
+        self.conv_index(conv).and_then(|i| self.state.convs[i].msgs.iter().rev().find(|m| m.who == Who::User)).map_or(String::new(), |m| m.text.clone())
+    }
+
+    /// Ask Claude is switched on and there is a key to use.
+    fn claude_ready(&self) -> bool {
+        self.prefs.claude && claude::available()
     }
 
     fn msg_mut(&mut self, conv: u64, mid: u64) -> Option<&mut Msg> {
@@ -750,9 +829,22 @@ impl App {
     }
 
     fn on_action(&mut self, conv: u64, a: Action, voice: bool) {
+        self.on_action_with(conv, a, voice, true);
+    }
+
+    /// `voice` makes the card always ask (a spoken request, and a proposal from Claude). `offer`: a plain refusal may carry the
+    /// "Ask Claude" button; not when the action is itself Claude's proposal.
+    fn on_action_with(&mut self, conv: u64, a: Action, voice: bool, offer: bool) {
+        let refused = offer && matches!(&a, Action::Nothing { say } if say != llm::TOO_FAR && say != llm::NO_LEVEL);
         match plan_with(a, &self.prefs, &self.state, now(), voice) {
             Plan::Reply(t) => {
-                self.push(conv, Who::Bot, &t, None);
+                let id = self.push(conv, Who::Bot, &t, None);
+                if refused && self.claude_ready() {
+                    let q = self.last_user_text(conv);
+                    if let Some(m) = self.msg_mut(conv, id) {
+                        m.ask = Some(claude::Offer::new(claude::Kind::Advise, &q, claude::advise_text(&q)));
+                    }
+                }
             }
             Plan::Disabled(why) => {
                 let m = self.push(conv, Who::Bot, &why, None);
@@ -904,6 +996,25 @@ impl App {
                     let c = self.ctx.clone();
                     self.save_frame(k, &img, &c);
                 }
+                Ev::Claude { conv, mid, question, res } => {
+                    if let Some(m) = self.msg_mut(conv, mid) {
+                        m.ask = None;
+                    }
+                    match res {
+                        Err(e) => {
+                            self.push(conv, Who::Bot, &e, None);
+                        }
+                        Ok(claude::Answer::Say(t)) => {
+                            self.push(conv, Who::Bot, &format!("Claude says: {t}"), None);
+                        }
+                        Ok(claude::Answer::Do(a)) => {
+                            self.push(conv, Who::Bot, "Claude suggested this action. I checked it against my own rules first, and it still asks you before it does anything.", None);
+                            let a = llm::guard(&question, a);
+                            self.on_action_with(conv, a, true, false);
+                        }
+                    }
+                    self.save();
+                }
                 Ev::Exec { conv, mid, res } => {
                     self.busy = self.busy.saturating_sub(1);
                     match res {
@@ -912,9 +1023,15 @@ impl App {
                                 add_pending(&mut self.state, p);
                             }
                             if o.is_answer {
-                                let id = self.push(conv, Who::Bot, &o.text, None);
+                                // a coloured card carries the numbers, so the message is just its plain-words verdict
+                                let shown = o.report.as_ref().and_then(|r| r.headline.clone()).unwrap_or_else(|| o.text.clone());
+                                let question = self.last_user_text(conv);
+                                let offer = o.report.as_ref().filter(|_| self.claude_ready()).map(|r| claude::Offer::new(claude::Kind::Explain, &question, claude::explain_text(&question, r)));
+                                let id = self.push(conv, Who::Bot, &shown, None);
                                 if let Some(m) = self.msg_mut(conv, id) {
                                     m.rows = o.rows;
+                                    m.report = o.report;
+                                    m.ask = offer;
                                 }
                                 if let Some(c) = self.msg_mut(conv, mid).and_then(|m| m.card.as_mut()) {
                                     c.state = CardState::Done("Done.".into());
@@ -936,7 +1053,7 @@ impl App {
             }
         }
         let t = now();
-        self.state.pending.retain(|p| p.fire_at + chrono::Duration::seconds(60) > t);
+        self.state.pending.retain(|p| p.fire_at + jiff::Span::new().seconds(60) > t);
     }
 
     fn act(&mut self, a: Act) {
@@ -1015,6 +1132,55 @@ impl App {
                 self.state.convs.clear();
                 self.cur = None;
             }
+            Act::ClaudeOffer(conv, mid) => {
+                if let Some(o) = self.msg_mut(conv, mid).and_then(|m| m.ask.as_mut()) {
+                    o.stage = claude::Stage::Preview; // show the exact text first; nothing is sent yet
+                }
+            }
+            Act::ClaudeCancel(conv, mid) => {
+                if let Some(m) = self.msg_mut(conv, mid) {
+                    m.ask = None;
+                }
+            }
+            Act::ClaudeSend(conv, mid) => {
+                if !claude::available() {
+                    if let Some(m) = self.msg_mut(conv, mid) {
+                        m.ask = None;
+                    }
+                    let id = self.push(conv, Who::Bot, "There is no Claude key yet. Add one in Settings, then ask again.", None);
+                    if let Some(m) = self.msg_mut(conv, id) {
+                        m.open_settings = true;
+                    }
+                    return;
+                }
+                let offer = self.msg_mut(conv, mid).and_then(|m| m.ask.as_mut()).filter(|o| o.stage == claude::Stage::Preview).map(|o| {
+                    o.stage = claude::Stage::Sending;
+                    (o.kind, o.text.clone(), o.question.clone())
+                });
+                if let Some((kind, text, question)) = offer {
+                    let (key, tx, ctx) = (claude::key().unwrap_or_default(), self.tx.clone(), self.ctx.clone());
+                    std::thread::spawn(move || {
+                        let res = claude::ask_for_real(kind, &text, &key);
+                        let _ = tx.send(Ev::Claude { conv, mid, question, res });
+                        ctx.request_repaint();
+                    });
+                }
+            }
+            Act::ClaudeKey(save) => {
+                self.claude_note = Some(if save {
+                    match claude::save_key(&self.dir, &self.claude_key_input) {
+                        Ok(()) => {
+                            self.claude_key_input.clear();
+                            "The key is saved on this PC.".to_string()
+                        }
+                        Err(e) => e,
+                    }
+                } else {
+                    claude::forget_key(&self.dir);
+                    "The saved key is removed.".to_string()
+                });
+                self.claude_has_key = claude::key().is_some();
+            }
             Act::AskReset => self.confirm_reset = true,
             Act::Reset(yes) => {
                 self.confirm_reset = false;
@@ -1040,8 +1206,8 @@ impl App {
 
     fn load_scene(&mut self, scene: &str) {
         // A fixed evening, so the screenshots read like the README demo: "Tomorrow at 04:00, in 6 hours 20 minutes".
-        let t = now().date().and_hms_opt(21, 40, 0).unwrap();
-        let tomorrow4 = (t.date() + chrono::Duration::days(1)).and_hms_opt(4, 0, 0).unwrap();
+        let t = now().date().at(21, 40, 0, 0);
+        let tomorrow4 = (t.date() + jiff::Span::new().days(1)).at(4, 0, 0, 0);
         self.prefs = Prefs { theme: self.prefs.theme, first_run_done: true, ..Prefs::default() };
         self.state = State::default();
         self.screen = Screen::Chat;
@@ -1049,13 +1215,13 @@ impl App {
         let card = |state: CardState| Card {
             job: shutdown.clone(),
             title: "Shut down this PC?".into(),
-            detail: format!("{} · {}", text::when_phrase(t, tomorrow4), text::humanize_duration((tomorrow4 - t).num_seconds())),
+            detail: format!("{} · {}", text::when_phrase(t, tomorrow4), text::humanize_duration(tomorrow4.duration_since(t).as_secs())),
             state,
         };
         let s = &mut self.state;
         let mut conv = |s: &mut State, title: &str, msgs: Vec<(Who, &str, Option<Card>)>| {
             let id = s.id();
-            let msgs = msgs.into_iter().map(|(who, text, card)| Msg { id: s.id(), who, text: text.into(), card, rows: vec![], open_settings: false, born: None }).collect();
+            let msgs = msgs.into_iter().map(|(who, text, card)| Msg { id: s.id(), who, text: text.into(), card, rows: vec![], report: None, ask: None, open_settings: false, born: None }).collect();
             s.convs.push(Conv { id, title: title.into(), msgs });
         };
         let others = |s: &mut State, conv: &mut dyn FnMut(&mut State, &str, Vec<(Who, &str, Option<Card>)>)| {
@@ -1595,7 +1761,7 @@ impl App {
             ui.add_space((ui.available_height() * 0.5 - 150.0).max(8.0));
             ui::logo(ui, &p, 96.0, true, true);
             ui.add_space(8.0);
-            ui::label(ui, ui::title(text::greeting(chrono::Timelike::hour(&now())), &p));
+            ui::label(ui, ui::title(text::greeting(now().hour() as u32), &p));
             ui::label(ui, ui::second("What can I do for you?", &p));
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
@@ -1619,7 +1785,7 @@ impl App {
         let write_secs = (m.text.chars().count() as f64 / 150.0).clamp(0.25, 1.8);
         let k = m.born.map_or(1.0, |b| ((now_t - b - 0.12) / write_secs).clamp(0.0, 1.0) as f32);
         let grow = m.born.map_or(1.0, |b| ((now_t - b - 0.12 - write_secs) / 0.7).clamp(0.0, 1.0) as f32);
-        if t < 1.0 || k < 1.0 || (grow < 1.0 && !m.rows.is_empty()) {
+        if t < 1.0 || k < 1.0 || (grow < 1.0 && (!m.rows.is_empty() || m.report.is_some())) {
             ui.ctx().request_repaint();
         }
         ui.scope(|ui| {
@@ -1654,9 +1820,20 @@ impl App {
                                 ui.set_max_width(ui.available_width() * 0.88);
                                 ui::bubble(ui, &p, |ui| {
                                     ui::typed(ui, &p, &m.text, k);
+                                    if k >= 1.0 && let Some(r) = &m.report {
+                                        ui.add_space(10.0);
+                                        ui::report_card(ui, &p, r, grow);
+                                    }
                                     if k >= 1.0 && !m.rows.is_empty() {
                                         ui.add_space(4.0);
+                                        if m.report.is_some() {
+                                            ui::label_caps(ui, "Biggest memory users", &p);
+                                        }
                                         self.memory_rows(ui, &m.rows, grow);
+                                    }
+                                    if k >= 1.0 && let Some(o) = &m.ask {
+                                        ui.add_space(8.0);
+                                        self.offer_ui(ui, conv, m.id, o, acts);
                                     }
                                     if k >= 1.0 && m.open_settings {
                                         ui.add_space(4.0);
@@ -1672,6 +1849,39 @@ impl App {
             }
         });
     }
+    /// The "Ask Claude" button under an answer. Pressing it shows the exact text that would be sent, with Send and Cancel;
+    /// nothing leaves this PC before Send.
+    fn offer_ui(&self, ui: &mut Ui, conv: u64, mid: u64, o: &claude::Offer, acts: &mut Vec<Act>) {
+        let p = self.pal;
+        match o.stage {
+            claude::Stage::Offered => {
+                let label = if o.kind == claude::Kind::Explain { "Ask Claude to explain" } else { "Ask Claude" };
+                if ui::button(ui, &p, label, ui::Kind::Outline, None).clicked() {
+                    acts.push(Act::ClaudeOffer(conv, mid));
+                }
+            }
+            claude::Stage::Preview => {
+                ui::card(ui, &p, p.card_border, p.card, true, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui::label(ui, RichText::new("Send this to Claude?").font(ui::semibold(16.0)).color(p.text));
+                    ui::label(ui, ui::second("Claude is an online AI service from Anthropic. Only the text below is sent: no files, no paths, no names.", &p));
+                    ui::label(ui, RichText::new(&o.text).size(13.5).color(p.text));
+                    ui.horizontal(|ui| {
+                        if ui::button(ui, &p, "Send", ui::Kind::Primary, None).clicked() {
+                            acts.push(Act::ClaudeSend(conv, mid));
+                        }
+                        if ui::button(ui, &p, "Cancel", ui::Kind::Outline, None).clicked() {
+                            acts.push(Act::ClaudeCancel(conv, mid));
+                        }
+                    });
+                });
+            }
+            claude::Stage::Sending => {
+                ui::label(ui, ui::caption("Asking Claude...", &p));
+            }
+        }
+    }
+
     fn memory_rows(&self, ui: &mut Ui, rows: &[Row], grow: f32) {
         let p = self.pal;
         let max = rows.iter().map(|r| r.bytes).max().unwrap_or(1).max(1) as f32;
@@ -1895,6 +2105,37 @@ impl App {
             self.input = input;
         }
     }
+    /// Settings, Ask Claude: the switch and the key. Off by default; nothing is sent without Send on a card that shows the text.
+    fn claude_card(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let p = self.pal;
+        ui::card(ui, &p, p.card_border, p.card, true, |ui| {
+            ui.set_width(ui.available_width());
+            ui::label(ui, RichText::new("Ask Claude").font(ui::semibold(16.0)).color(p.text));
+            ui::label(ui, RichText::new("Claude is an online AI service from Anthropic. When this is on, a button under an answer lets you ask Claude to explain it, or for a second opinion when PC Pilot cannot do something. Nothing is sent until you press Send, and you see the exact text first: what you typed, or the numbers from a check. Never files, paths or your name. It uses your own Anthropic key and is billed to you.").size(14.0).color(p.text2));
+            let mut on = self.prefs.claude;
+            if ui::toggle(ui, &p, &mut on, "Ask Claude").changed() {
+                self.prefs.claude = on;
+                self.save_prefs();
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add(TextEdit::singleline(&mut self.claude_key_input).password(true).hint_text("Paste your Anthropic API key").desired_width(300.0));
+                if ui::button(ui, &p, "Save key", ui::Kind::Outline, None).clicked() {
+                    acts.push(Act::ClaudeKey(true));
+                }
+                if self.claude_has_key && ui::button(ui, &p, "Remove key", ui::Kind::Outline, None).clicked() {
+                    acts.push(Act::ClaudeKey(false));
+                }
+            });
+            let note = match (&self.claude_note, self.claude_has_key) {
+                (Some(n), _) => n.clone(),
+                (None, true) => "A key is ready to use.".to_string(),
+                (None, false) => "There is no key yet. You can also set the ANTHROPIC_API_KEY variable.".to_string(),
+            };
+            ui::label(ui, ui::caption(&note, &p));
+        });
+    }
+
     /// Settings, Voice: the one-time download of the speech files, then the switch.
     fn voice_card(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let p = self.pal;
@@ -2141,6 +2382,9 @@ impl App {
                                 self.voice_card(ui, acts);
                                 ui.add_space(10.0);
                             }
+                            ui::label(ui, ui::section("Claude (optional)", &p));
+                            self.claude_card(ui, acts);
+                            ui.add_space(10.0);
                             ui::label(ui, ui::section("Your data", &p));
                             ui::label(ui, ui::caption("Neither button deletes the model.", &p));
                             ui.horizontal(|ui| {

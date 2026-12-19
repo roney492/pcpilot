@@ -1,6 +1,6 @@
 [package]
 name = "pcpilot"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "A local copilot for Windows and Ubuntu: tell it to open apps, set the volume or schedule a shutdown, with a confirm card before anything changes. On Windows it can also say why the internet is slow or why something crashed."
 authors = ["Roney Dsilva"]
@@ -9,9 +9,9 @@ repository = "https://github.com/roney492/pcpilot"
 readme = "README.md"
 
 [dependencies]
-chrono = { version = "0.4.46", features = ["serde"] }
 dirs = "7.0.0"
 eframe = "0.38.0"
+jiff = { version = "1.1.1", features = ["serde"] } # local time; replaces chrono (RUSTSEC-2026-0543)
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # default-features = false drops openmp, so there is no runtime DLL to ship
 llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["common"] }

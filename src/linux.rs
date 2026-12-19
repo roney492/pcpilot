@@ -1,7 +1,7 @@
 //! What Linux needs in place of the Win32 calls: the installed-apps list, GNOME settings, disk, memory and battery,
 //! logind power and systemd user timers. Commands run here or in `actions` get fixed words, numbers and paths, never a shell.
 use crate::actions::{Row, data_dir, dry_run, friendly_name, log, run, write_atomic};
-use chrono::NaiveDateTime;
+use jiff::civil::DateTime;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -117,23 +117,23 @@ fn unit_word(s: &str) -> String {
 }
 
 /// The .service and .timer for one job. `KillMode=process`: an app the job opens must outlive the job.
-fn units(exe: &str, data: Option<&str>, id: u64, at: NaiveDateTime, what: &str) -> (String, String) {
+fn units(exe: &str, data: Option<&str>, id: u64, at: DateTime, what: &str) -> (String, String) {
     let mut cmd = format!("{} --do {id}", unit_word(exe));
     if let Some(d) = data {
         cmd += &format!(" --data-dir {}", unit_word(d)); // test hook: keep the timer on the test folder
     }
-    let about: String = format!("PC Pilot will {what} at {}. Open PC Pilot to cancel it.", at.format("%H:%M")).chars().filter(|c| !c.is_control()).collect();
+    let about: String = format!("PC Pilot will {what} at {}. Open PC Pilot to cancel it.", at.strftime("%H:%M")).chars().filter(|c| !c.is_control()).collect();
     let about = about.replace('%', "%%");
     let service = format!("[Unit]\nDescription={about}\n\n[Service]\nType=oneshot\nExecStart={cmd}\nKillMode=process\n");
     let timer = format!(
         "[Unit]\nDescription={about}\n\n[Timer]\nOnCalendar={}\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n",
-        at.format("%Y-%m-%d %H:%M:%S")
+        at.strftime("%Y-%m-%d %H:%M:%S")
     );
     (service, timer)
 }
 
 // ponytail: a job missed while signed out leaves its two files behind (they never fire); sweep at start if that matters.
-pub fn schedule_task(id: u64, at: NaiveDateTime, what: &str) -> Result<(), String> {
+pub fn schedule_task(id: u64, at: DateTime, what: &str) -> Result<(), String> {
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let data = env::var_os("PCPILOT_DATA_DIR").map(|_| data_dir().to_string_lossy().into_owned());
     let (service, timer) = units(&exe.to_string_lossy(), data.as_deref(), id, at, what);
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn timer_units_quote_paths_and_keep_opened_apps_alive() {
-        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap().and_hms_opt(4, 0, 0).unwrap();
+        let at = jiff::civil::date(2026, 12, 14).at(4, 0, 0, 0);
         let (service, timer) = units("/opt/my apps/pcpilot", Some("/tmp/50% $HOME"), 7, at, "open 100% Orange\nExecStart=/bin/sh");
         assert!(service.contains("ExecStart=\"/opt/my apps/pcpilot\" --do 7 --data-dir \"/tmp/50%% $$HOME\"\n"), "{service}");
         assert!(service.contains("KillMode=process\n"));

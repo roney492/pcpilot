@@ -18,7 +18,7 @@
 | Model | Qwen2.5-1.5B-Instruct, 4-bit | Small enough for a CPU, Apache-2.0. Details in [The model](#the-model) |
 | Output control | GBNF grammar | A small model only has to choose among valid actions. See [system-design.md](system-design.md#the-action-whitelist-and-the-grammar) |
 | Concurrency | `std::thread` and `std::sync::mpsc` | No async runtime. `tokio` and `reqwest` are not dependencies |
-| HTTP | `ureq`, blocking | Used for one download, with a Range header for resume |
+| HTTP | `ureq`, blocking | Used for the model and voice downloads (Range header for resume) and the optional Ask Claude call (`claude.rs`, one POST). The official `anthropic` crate was not used: it needs tokio and about 38 more crates |
 | Windows APIs | the `windows` crate, plus `shutdown`, `schtasks` and `explorer.exe` | No admin rights needed |
 | Persistence | JSON files with `serde_json` | No database. See [Persistence](system-design.md#persistence) |
 
@@ -39,7 +39,7 @@ Versions are the requirements in `Cargo.toml`. `Cargo.lock` is committed and CI 
 | `eframe` | 0.38.0 | Window, event loop and egui renderer. Default features, which include the `wgpu` renderer (wgpu 30.0.2 in `Cargo.lock`) and `accesskit`, the accessibility layer that the GUI gates in the harness read through Windows UI Automation |
 | `llama-cpp-2` | 0.1.161, `default-features = false`, `features = ["common"]` | Rust bindings to llama.cpp. Its `-sys` crate compiles llama.cpp with CMake and generates bindings with bindgen, which is why libclang is needed |
 | `serde`, `serde_json` | 1.0.230, 1.0.157 | `Action`, `Prefs` and `State` on disk, the model's JSON, and the CLI's `--json` output |
-| `chrono` | 0.4.46, `serde` | Local time, resolving "4am" to the next 04:00, and the times saved in `state.json` |
+| `jiff` | 1.1.1, `serde` | Local time, resolving "4am" to the next 04:00, and the times saved in `state.json` (the same ISO text chrono wrote). Replaced `chrono`, which RUSTSEC-2026-0543 lists as unmaintained |
 | `dirs` | 7.0.0 | The local app-data folder for the data directory |
 | `sha2` | 0.11.3 | SHA-256 of the downloaded model |
 | `ureq` | 3.6.0 | Blocking HTTP for the model download. Default features: rustls and gzip |

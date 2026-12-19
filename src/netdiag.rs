@@ -270,7 +270,7 @@ pub fn diagnose() -> (String, Value) {
 
     // Wi-Fi first: most "will not connect" questions end here
     let wifi_fix = |cause: String, advice: &str, verdict: &str, extra: Value| -> (String, Value) {
-        let mut j = json!({"connected": false, "verdict": verdict, "wifi_present": wf.present, "wifi_state": wf.state, "wifi_saved": wf.saved, "wifi_nearby": wf.nearby});
+        let mut j = json!({"connected": false, "verdict": verdict, "headline": format!("{cause} {advice}"), "wifi_present": wf.present, "wifi_state": wf.state, "wifi_saved": wf.saved, "wifi_nearby": wf.nearby});
         if let (Some(o), Some(e)) = (j.as_object_mut(), extra.as_object()) {
             o.extend(e.clone());
         }
@@ -390,10 +390,11 @@ pub fn diagnose() -> (String, Value) {
         ("ok", "Your internet looks healthy.".to_string())
     };
 
-    let text = line(head);
+    let text = line(head.clone());
     let j = json!({
         "connected": true,
         "verdict": verdict,
+        "headline": head, // the plain-words part; the numbers after it are shown as the coloured card
         "type": if a.wifi { "wifi" } else { "ethernet" },
         "adapter": a.name,
         "ssid": wf.ssid.clone().filter(|_| a.wifi),
