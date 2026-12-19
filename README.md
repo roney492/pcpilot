@@ -5,9 +5,9 @@
 ### Tell your PC what to do, in plain words.
 **A tiny AI that lives on your computer. No cloud, no account, no setup wizard.**
 
-Ask it why your internet is slow, why an app crashed or why your PC restarted by itself, or tell it to open an app, change the volume or schedule a shutdown.
+Ask it why your PC is slow, why your internet is slow or why an app crashed. Or tell it to open an app, change the volume or schedule a shutdown. It answers in plain words and colour, and asks before it changes anything.
 
-Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optional download). On Ubuntu, the internet questions and closing apps aren't there yet.
+Runs on **Windows** and **Ubuntu**, and works fully **offline**: [perfect for air-gapped systems](#perfect-for-air-gapped-systems).
 
 <p>
   <a href="https://github.com/roney492/pcpilot/releases"><img alt="latest release" src="https://img.shields.io/github/v/release/roney492/pcpilot?include_prereleases&style=for-the-badge&color=2DA8FF&labelColor=0E1729"></a>
@@ -20,10 +20,12 @@ Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optio
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-FFB020?style=flat-square&logo=rust&logoColor=white&labelColor=0E1729">
   <img alt="Runs on your PC" src="https://img.shields.io/badge/AI-runs%20on%20your%20PC-34D399?style=flat-square&labelColor=0E1729">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-34D399?style=flat-square&labelColor=0E1729">
+  <img alt="Air-gapped ready" src="https://img.shields.io/badge/air--gapped-ready-34D399?style=flat-square&labelColor=0E1729">
+  <img alt="Works offline" src="https://img.shields.io/badge/works-offline-34D399?style=flat-square&labelColor=0E1729">
   <a href="https://github.com/roney492/pcpilot/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/roney492/pcpilot?style=flat-square&color=FFB020&labelColor=0E1729"></a>
 </p>
 
-**[Download page](https://roney492.github.io/pcpilot/)** &nbsp;·&nbsp; **[Releases](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-from-source)**
+**[Download page](https://roney492.github.io/pcpilot/)** &nbsp;·&nbsp; **[Releases](https://github.com/roney492/pcpilot/releases)** &nbsp;·&nbsp; **[See it work](#see-it-work)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Air-gapped](#perfect-for-air-gapped-systems)** &nbsp;·&nbsp; **[Safety](#safe-by-design)** &nbsp;·&nbsp; **[Build it](#build-test-and-verify)**
 
 <img src="assets/divider.svg" alt="" width="100%">
 
@@ -38,44 +40,63 @@ Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optio
 <br>
 
 <div align="center">
-<img src="assets/features.svg" alt="One file. Private. Small. Safe." width="100%">
+<img src="assets/features.svg" alt="One file. Private and air-gapped ready. Small. Safe." width="100%">
 </div>
+
+<div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
+
+## Why PC Pilot
+
+| | **PC Pilot** | Cloud assistants and chatbots | Agents that run commands |
+|---|---|---|---|
+| Works with no internet (air-gapped) | **Yes**, once its model file is on the PC | No | Usually not |
+| Your requests leave your PC | **Never by default.** An optional online helper shows you the exact text first | Always | Usually |
+| Account, API key or subscription | **None** | Usually | Usually |
+| Can run any command | **No.** A short fixed list of actions | Not applicable | Yes |
+| Asks before it changes anything | **Always**, with the real time on the card | Not applicable | Sometimes |
+| Sees your PC's real numbers | **Yes**: CPU, memory, disk, crash logs, network | No, it cannot see your PC | Only through a shell |
+| Needs a GPU, a service or an installer | **No.** One 26 MB exe and a 1 GB model, on the CPU | A browser and an account | Varies |
+| Open source | **Yes**, Apache 2.0 | Usually not | Varies |
+
+<sub>The other two columns are kinds of tools, not named products, and each tool differs. The trade-off: PC Pilot's model is small (1.5B), English only, and does one thing per request. It is a PC assistant, not a chatbot.</sub>
+
+## Perfect for air-gapped systems
+
+PC Pilot has **no update check, no telemetry and no licence server**, and its AI runs on your CPU. After a one-time copy of its model file it needs the network for nothing.
+
+**Set it up without internet**
+
+1. On a connected PC, download from [Releases](https://github.com/roney492/pcpilot/releases) the Windows exe (or the Ubuntu `.deb`) and its `.sha256` file, and the model [`qwen2.5-1.5b-instruct-q4_k_m.gguf`](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf) (1,117,320,736 bytes).
+2. Check the hashes. The model's SHA-256 must be `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` (Windows: `certutil -hashfile <file> SHA256`, Ubuntu: `sha256sum <file>`). PC Pilot checks this itself only when it downloads the model, not when you place one, so do it here.
+3. Carry the files over on removable media. Put the model, renamed to `model.gguf`, in `%LOCALAPPDATA%\pcpilot` (Ubuntu: `~/.local/share/pcpilot`), or point the `PCPILOT_MODEL` variable at it.
+4. Start PC Pilot. It sees the model, skips the download, and you are ready.
+
+**What touches the network, and only when you ask**
+
+- **Download model** and **Download voice pack**: only if you click them. Skip both on an air-gapped PC.
+- *"Why is my internet slow?"* (Windows): sends a few pings to your router and to 1.1.1.1 and looks up one name. On an isolated network it simply tells you there is no internet.
+- **Ask Claude**: off by default. It needs the internet and your own key, and nothing is sent until you press **Send**.
+
+Windows needs nothing installed: it is one exe. On Ubuntu the `.deb` needs a few standard desktop libraries; on a minimal system, install what `apt` lists from your own mirror first.
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 
 ## Try saying
 
-<div align="center">
-<img src="assets/examples.svg" alt="Examples that cycle: shut down at 4am, open Spotify, set the volume, check the C drive, see what uses memory, cancel" width="100%">
-</div>
-
 | You say | PC Pilot does |
 |---|---|
-| `shut down my PC at 4am` | asks, then schedules a shutdown for 04:00 |
-| `restart in 30 minutes` | asks, then schedules a restart |
-| `put the PC to sleep` | sleeps it |
-| `open Spotify` | starts an installed app |
-| `close Spotify` | asks, then stops that program (unsaved work in it is lost) |
-| `open youtube.com` | opens the page in your browser |
-| `set volume to 40` | sets the speaker volume |
-| `cancel that` | cancels the pending action |
-| *Ask Claude* (optional) | off by default. Under an answer, a button lets you ask Claude (Anthropic's online AI) to explain a check in more depth, or for a second opinion when PC Pilot could not do your request. You see the exact text first (what you typed, or the numbers from a check, never files, paths or your name) and nothing is sent until you press **Send**. It needs your own Anthropic key (Settings, Model & data). If Claude suggests an action, PC Pilot checks it against its own rules and still asks you before doing anything |
-| `what's the C drive usage?` | tells you how full the drive is |
-| `what's using so much memory?` | lists the programs using the most memory |
-| `when was this PC started?` | tells you when it last booted |
-| `what's my battery level?` | reads the battery |
-| `why is my PC slow?` | checks the CPU, memory, disk space and last restart, then says what is wrong in plain words: a coloured card with a bar for each, the program that is using the most, and what to try (Windows only for now) |
-| `why is my internet slow?` | checks your connection and says where the slowness is: Wi-Fi signal, the router, or your provider |
-| `why won't my wifi connect?` | tells you whether Wi-Fi is off, not joined, or joined without an address |
-| `which apps are hogging my bandwidth?` | lists the apps with internet connections, busiest first (an estimate: Windows gives no exact per-app speed) |
-| `why did Chrome crash?` | reads Windows' own crash records and says when it crashed, how often, in which file, and what that usually means |
-| `why did my PC restart by itself?` | finds unexpected shutdowns and blue screens in the last 30 days, with the stop code in plain words, and whether the disk or hardware logged errors |
-| `what crashed on my PC?` | lists the apps that crashed or froze recently, newest first |
-| `why did Firefox crash?` on Ubuntu | reads the system journal and Ubuntu's crash reports (`/var/crash`) and says what happened and what to try |
-| press **Speak** and say `restart in 30 minutes` (Windows, after you download the voice pack) | your words appear as you speak, then the usual confirm card; a spoken request always asks first |
-| a Linux log pasted into the chat, or `where is the crash log on Ubuntu?` | explains a `dmesg`, `journalctl` or `/var/crash` paste (kernel panics, out-of-memory kills, crashes, disk and graphics errors), or says where to look; read on your PC, nothing is sent |
+| `shut down my PC at 4am`, `restart in 30 minutes`, `put the PC to sleep` | asks, then does it (a time within the next 24 hours) |
+| `open Spotify`, `close Spotify`, `open youtube.com` | starts an installed app, stops one (asks first, never Windows' own programs), opens a page |
+| `set volume to 40`, `cancel that` | sets the volume, cancels what is pending |
+| `why is my PC slow?` | checks the CPU, memory, disk space and last restart, and shows a coloured card: a bar for each, the program using most, and what to try first (Windows) |
+| `why is my internet slow?`, `why won't my wifi connect?` | says where the problem is: Wi-Fi signal, the router, your provider, or Wi-Fi being off (Windows) |
+| `why did Chrome crash?`, `why did my PC restart by itself?` | reads the system's own crash records: when, how often, the stop code in plain words (on Ubuntu, from the journal and `/var/crash`) |
+| `what's using so much memory?`, `what's the C drive usage?`, `when was this PC started?` | answers with bars and numbers |
+| press **Speak** and talk (Windows, after the voice pack) | your words appear as you speak, then the usual confirm card; a spoken request always asks |
 
-<div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
+**Answers you can scan.** Troubleshooting answers come as a colour card: a verdict, then one row per measurement with a bar and a plain-words note. Colour is never the only signal: every row also says its level in words.
+
+**Ask Claude (optional, off by default).** Under an answer, a button can ask Claude (Anthropic's online AI) to explain a check in more depth, or for a second opinion when PC Pilot could not do your request. You see the exact text first (what you typed, or the numbers from a check, never files, paths or your name), and nothing is sent until you press **Send**. It needs your own Anthropic key. If Claude suggests an action, PC Pilot checks it against its own rules and still asks you first.
 
 ## How it works
 
@@ -83,9 +104,7 @@ Runs on **Windows** and **Ubuntu**. On Windows you can also talk to it (an optio
 <img src="assets/how-it-works.svg" alt="You type a request, a small local model picks one action from a fixed list, you confirm, Windows does it. Cancel and nothing happens." width="100%">
 </div>
 
-The model never gets to run anything itself. Its answer is forced into a strict format that can only name one action from a short list, and your own code-side checks run before anything happens.
-
-## Screenshots
+The model never runs anything itself. Its answer is forced into a strict format that can only name one action from a short list, and checks in code run before anything happens.
 
 <table>
   <tr>
@@ -96,126 +115,46 @@ The model never gets to run anything itself. Its answer is forced into a strict 
     <td align="center"><sub>Ask anything about your PC. Dark theme.</sub></td>
     <td align="center"><sub>Every action asks first. Light theme.</sub></td>
   </tr>
-  <tr>
-    <td><img src="screenshots/dark_empty_980x680.png" alt="The empty chat with suggestion chips"></td>
-    <td><img src="screenshots/dark_firstrun_980x680.png" alt="First run: choose which tools PC Pilot may use"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>A new chat, with ideas to try.</sub></td>
-    <td align="center"><sub>First run: you choose what it may do.</sub></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="260"><img src="screenshots/buttons_states.png" alt="Yes and Cancel buttons: resting, hover, pressed, keyboard focus, and Cancel hover"></td>
-    <td valign="middle"><b>Buttons that respond.</b><br><br>From top to bottom: resting, hover (a soft glow and a 1 px lift), pressed, keyboard focus (a 2 px ring), and Cancel on hover. Yes and Cancel are the same height with a crisp one-pixel border at every display scale.<br><br>There are two themes, <b>Night Flight</b> (dark) and <b>Daylight</b>, and PC Pilot follows your Windows setting.</td>
-  </tr>
 </table>
 
 <sub>Screenshots use sample data.</sub>
 
 ## Safe by design
 
-- **Short whitelist.** Power, open apps, close apps, open websites, volume, "do it later", and read-only system info (disk, memory, battery, start time, your internet and Wi-Fi, and the crash history from Windows' event log or Ubuntu's journal). Nothing else exists. There is no way to ask it to delete, install or send anything.
-- **You choose the tools.** On first run you tick what PC Pilot may use. It remembers your choices. Change them any time in Settings.
-- **Never closes Windows itself.** *Close apps* always asks first, and refuses Windows' own programs (Explorer, system services, security) and PC Pilot itself.
-- **Asks first.** Every action shows a plain confirm card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*.
-- **Always cancellable.** Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip.
+- **A short whitelist.** Power, open and close apps, open websites, volume, "do it later", and read-only questions about your PC. There is no way to ask it to delete, install or send anything.
+- **You choose the tools.** On first run you tick what PC Pilot may use, and you can change it any time in Settings.
+- **Asks first, always cancellable.** Every action shows a plain card with the real time, for example *"Shut down this PC? Tomorrow at 04:00 · in 6 hours 20 minutes"*. Shutdowns keep a countdown with Cancel, and anything scheduled shows in a Pending strip. *Close apps* refuses Windows' own programs and PC Pilot itself.
 - **No admin rights, ever.** If Windows shows an admin prompt, or Ubuntu asks for your password, it isn't from PC Pilot.
-- **Voice is optional and stays on your PC.** On Windows, **Speak** appears only after you download the voice pack and leave **Talk to PC Pilot** on. The microphone is open only while the listening bar is on screen; no audio is recorded or sent, and what you say becomes text in the chat like anything you type. A spoken request always shows the confirm card, even for a tool you set to *Do it without asking*.
-- **Local.** The AI runs on your PC and what you type or say never leaves it. The internet is used once to download the model, once more if you choose voice (the speech files, about 238 MB, from this project's GitHub releases, each checked against a fixed SHA-256), and when you ask a question about your connection ("why is my internet slow?"): then PC Pilot sends a few small test pings to your router and to 1.1.1.1 and looks up one website name. Nothing else goes out, unless you switch on **Ask Claude** (below, off by default): then, and only after you press **Send** on a card that shows the exact text, that text goes to Anthropic's Claude.
+- **It stays on your PC.** What you type or say is not sent anywhere. The internet is used to download the model (once), the optional voice pack (once, about 238 MB), for a network question (a few pings and one name lookup), and, only if you switch on Ask Claude and press Send, to send the text you were shown. The microphone is open only while the listening bar is on screen; nothing is recorded.
 
 ## Get started
 
-### Windows
+**Windows** (11 tested, 10 should work; 64-bit, a CPU from 2013 or newer with AVX2, about 1.2 GB of disk and 2 GB of memory while running)
 
-You need Windows 11 (tested) or Windows 10 (should work, not tested yet), 64-bit, a CPU from 2013 or newer (it needs AVX2), and about 1.2 GB of free disk space for the model. While it runs it uses about 2 GB of memory, most of it the AI model.
+1. Download `pcpilot-<version>-windows-x64.exe` from [Releases](https://github.com/roney492/pcpilot/releases) and double-click it. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**; each release lists the file's SHA-256.
+2. Tick what it may do, click **Download model** (once, about 1.1 GB), then say what you want. (No internet? See [air-gapped setup](#perfect-for-air-gapped-systems).)
+3. Optional: **Settings**, **Model & data**, **Download voice pack** (once, about 238 MB) adds a **Speak** button. English only.
 
-1. Download `pcpilot.exe` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
-2. Double-click it. On first run, tick the things you want it to do.
-3. Click **Download model** (once, ~1 GB), then say what you want.
-4. Optional, to talk instead of type: open **Settings**, then **Model & data**, and click **Download voice pack** under Voice (once, about 238 MB). A **Speak** button then appears next to Send. Press it and talk; a pause ends what you said, **Discard** or Esc throws it away. English only.
+**Ubuntu** (22.04 or later, same hardware): download the `.deb`, run `sudo apt install ./pcpilot-<version>-linux-amd64.deb`, open **PC Pilot** from the app grid, and download the model as above. Not on Ubuntu yet: closing apps, the "why is my PC slow" and internet questions, the floating button and voice. On Wayland it runs through XWayland.
 
-### Ubuntu
+PC Pilot lives in the system tray (closing the window hides it; **Quit PC Pilot** exits), can start hidden when you sign in (Settings), and on Windows adds a small floating button over other windows that steps aside in full-screen apps. Every launch starts a new chat; earlier chats stay in the sidebar. Release files are also on [GitHub Packages](https://github.com/roney492/pcpilot/pkgs/container/pcpilot).
 
-You need Ubuntu 22.04 or later, 64-bit, a CPU with AVX2, and the same disk space and memory as above.
-
-1. Download the `.deb` from the [Releases](https://github.com/roney492/pcpilot/releases) page.
-2. Install it: `sudo apt install ./pcpilot-<version>-linux-amd64.deb`
-3. Open **PC Pilot** from the app grid, then download the model as on Windows.
-
-Not on Ubuntu yet: closing apps, the internet and Wi-Fi questions, the floating button and voice. Scheduled items run while you are signed in. On Wayland, PC Pilot runs through XWayland. The tray icon needs the AppIndicator extension, which Ubuntu has switched on by default.
-
-The release files are also on [GitHub Packages](https://github.com/roney492/pcpilot/pkgs/container/pcpilot): `oras pull ghcr.io/roney492/pcpilot:latest`.
-
-### Both
-
-To have PC Pilot start when you sign in, turn on **Start PC Pilot when I sign in** in Settings. It starts hidden in the tray.
-
-PC Pilot lives in the system tray too. Closing its window hides it there, and clicking the tray icon brings it back. On Windows 11 new tray icons start under the **^** arrow; drag the PC Pilot icon out to keep it visible. To exit completely, right-click the icon and choose **Quit PC Pilot**. Starting PC Pilot again while it is running just brings the open window forward.
-
-On Windows, a small **floating button** (the PC Pilot mark on a round, softly glowing disc with a light that keeps circling it) sits over your other windows whenever PC Pilot itself is not in front (it steps aside in full-screen videos and games), much like the Copilot button in Office. Click it to open PC Pilot, drag it where you like (it stays where you leave it), or right-click it for a small menu (**Open PC Pilot**, **Hide this button**, **Quit PC Pilot**). Turn it off with the **Floating button** switch in Settings, the tray menu or that menu. It never takes the keyboard focus from the app you are typing in.
-
-Every launch starts a **new chat**; earlier chats stay in the sidebar, and the bin that appears on a row deletes one. Answers are written out as they arrive, and soft light drifts slowly behind the chat and the sidebar. All of the motion pauses when the window is not in front, and stops completely if you turn off animations in Windows (Settings, Accessibility, Visual effects).
-
-> Windows may show a "Windows protected your PC" notice the first time you run it. Choose **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it.
-
-## Build from source
-
-You need [Rust](https://rustup.rs), the Visual Studio C++ Build Tools, plus LLVM and CMake (llama.cpp is compiled into the exe):
+## Build, test and verify
 
 ```powershell
 winget install LLVM.LLVM Kitware.CMake
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-cargo build --release          # -> target\release\pcpilot.exe
-```
-
-The first build compiles llama.cpp and takes a few minutes and several GB of disk. If you change the `[env]` block in `.cargo/config.toml`, run `cargo clean -p llama-cpp-sys-2 --release` so llama.cpp is rebuilt.
-
-On Ubuntu:
-
-```bash
-sudo apt install libgtk-3-dev libxkbcommon-dev libclang-dev cmake
-cargo build --release          # -> target/release/pcpilot
-cargo install cargo-deb && cargo deb     # -> target/debian/*.deb
-```
-
-## Try it from the command line
-
-Dry-run mode prints what PC Pilot *would* do and never touches your PC. Add `--json` for machine-readable output.
-
-```powershell
-$env:PCPILOT_DRY_RUN = 1
+cargo build --release          # -> target\release\pcpilot.exe (Ubuntu: see docs/BUILD.md)
+$env:PCPILOT_DRY_RUN = 1       # prints what it would do and never touches your PC
 .\target\release\pcpilot.exe --run "shut down my pc at 4am" --yes
-.\target\release\pcpilot.exe --run "what's the C drive usage?" --json
-.\target\release\pcpilot.exe --parse "open spotify"      # just show the chosen action
-.\target\release\pcpilot.exe --eval                      # score the model on a built-in prompt set
-cargo test --release                                     # unit tests
+cargo test --release
 ```
 
-`PCPILOT_DATA_DIR` points the app at a scratch folder instead of `%LOCALAPPDATA%\pcpilot`. Run `pcpilot.exe --help` for the rest. The full build plan is in [PLAN.md](PLAN.md).
-
-## Built with a verification gate
-
-"Done" is not something the build agent gets to say. [`harness/verify.ps1`](harness) re-runs every check from scratch against the built exe and decides:
-
-- **Goals as gates:** the exe is fresh, the model's own evals and an independent phrasing suite pass (with safety prompts at 100%), answers match Windows' own numbers, tools switched off are refused, strings are capitalised and say "PC Pilot", the repo has no personal data.
-- **A real-window check:** with `-Gui` it drives the actual app through Windows UI Automation: first run, ask, confirm, Yes, Cancel, restart with history kept, and button hover animation.
-- **Claims are re-checked:** `harness/claims.json` lists what the builder says is finished. Anything claimed but failing is reported as **false done**, and anything that passed before and fails now as a **regression**.
-- **The gate can't be edited by the builder:** its files are sealed with hashes, and `harness/loop.ps1` keeps looping fix, verify, fix until everything passes or progress stalls.
-
-```powershell
-powershell -File harness\verify.ps1 -Full -Gui
-```
-
-Every push and pull request is also built and tested by [GitHub Actions](.github/workflows/ci.yml), and Dependabot keeps the Rust crates and the workflows up to date.
+"Done" is not something the build agent gets to say: [`harness/verify.ps1`](harness) re-runs every check against the built exe (model evals, a phrasing suite with safety prompts at 100%, answers matched to Windows' own numbers, a real-window check through UI Automation) with sealed gate files, and flags anything claimed but failing as **false done**. Every push is built and tested by [GitHub Actions](.github/workflows/ci.yml), a weekly audit checks the dependencies, and [`tools/research`](docs/RESEARCH.md) has an Opus-driven research script that hunts for sentences that break the guards. The developer docs are in [docs](docs/README.md), the build plan in [PLAN.md](PLAN.md).
 
 ## Status
 
-Early preview, built and tested on Windows 11. Ubuntu support is new.
-
-Known limits: one request does one thing ("open Spotify and then shut down" is not understood), the 1.5B model sometimes picks the wrong action or none on unusual wording (for example "turn off the countdown" is not understood as cancel; the **Cancel** button on the pending strip always works), it understands English only, and a confirm card always shows what it understood so you can say no. If you switch a tool off in Settings, PC Pilot says so instead of guessing. Voice (Windows) is new in this version and English only; it was tested with recorded speech, so expect some rough edges with a real microphone. Not in this version: screen reading, GPU acceleration, recurring schedules.
+Early preview, built and tested on Windows 11; Ubuntu support is newer. Known limits: one request does one thing ("open Spotify and then shut down" is not understood); the 1.5B model sometimes picks the wrong action or none on unusual wording (the **Cancel** button on the pending strip always works, and a confirm card always shows what it understood); English only; voice was tested with recorded speech, so expect rough edges with a real microphone. Not yet: screen reading, GPU acceleration, recurring schedules.
 
 <div align="center"><img src="assets/divider.svg" alt="" width="100%"></div>
 

@@ -1,6 +1,6 @@
 ﻿<svg xmlns="http://www.w3.org/2000/svg" width="990" height="190" viewBox="0 0 990 190" role="img" aria-labelledby="t d">
 <title id="t">Why PC Pilot</title>
-<desc id="d">Four cards: one file, private, small, and safe.</desc>
+<desc id="d">Four cards: one file, private and air-gapped ready, small, and safe.</desc>
 <defs>
 <linearGradient id="g1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2DA8FF"/><stop offset="1" stop-color="#22E0D0"/></linearGradient>
 <linearGradient id="gA" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFB020"/><stop offset="1" stop-color="#FF7A45"/></linearGradient>
@@ -37,7 +37,7 @@ text{font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 <g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#gG)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="animation-delay:.4s"><rect x="-14" y="-3" width="28" height="22" rx="5"/><path d="M-8-3v-7a8 8 0 0 1 16 0v7"/><circle cx="0" cy="8" r="2.6" fill="#34D399"/></g></g>
 <text class="h" x="24" y="114">Private</text>
 <text class="p" x="24" y="140">Runs on your own PC.</text>
-<text class="p" x="24" y="160">No cloud. No telemetry.</text>
+<text class="p" x="24" y="160">No cloud. Works air-gapped.</text>
 </g>
 <!-- 3: small -->
 <g transform="translate(502 0)">
@@ -46,7 +46,7 @@ text{font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 <circle cx="52" cy="58" r="30" fill="#6C8CFF" opacity=".14"/>
 <g transform="translate(52 58)"><g class="ico" fill="none" stroke="url(#gB)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="animation-delay:.8s"><rect x="-13" y="-13" width="26" height="26" rx="5"/><rect x="-6" y="-6" width="12" height="12" rx="2"/><path d="M-7-19v6M0-19v6M7-19v6M-7 13v6M0 13v6M7 13v6M-19-7h6M-19 0h6M-19 7h6M13-7h6M13 0h6M13 7h6" stroke-width="2"/></g></g>
 <text class="h" x="24" y="114">Small</text>
-<text class="p" x="24" y="140">A 23 MB app plus a 1 GB model.</text>
+<text class="p" x="24" y="140">A 26 MB app plus a 1 GB model.</text>
 <text class="p" x="24" y="160">Runs on the CPU, no GPU needed.</text>
 </g>
 <!-- 4: safe -->
