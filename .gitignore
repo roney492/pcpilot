@@ -16,3 +16,7 @@
 tools/research/out/
 __pycache__/
 *.pyc
+
+# Keys and local settings must never be committed
+.env
+.env.*

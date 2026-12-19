@@ -440,11 +440,43 @@ pub fn find_app(query: &str) -> Option<(String, String, bool)> {
             return Some((n.clone(), id.clone(), false));
         }
     }
+    best_app(apps, &q)
+}
+
+/// A Start menu entry that is not the program: its help file or its uninstaller.
+fn is_extra(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.ends_with(" help") || n.starts_with("uninstall") || n.contains("readme") || n.ends_with(" manual") || n.ends_with(" documentation")
+}
+
+/// The best match for what the person typed: the exact name, then the start of it, then anywhere in it or its initials ("idm" is
+/// Internet Download Manager), then the start with one slip in a word ("downlaod"). Help files and uninstallers only when asked for.
+pub fn best_app(apps: &[(String, String)], q: &str) -> Option<(String, String, bool)> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let qw: Vec<&str> = q.split_whitespace().collect();
+    let extra = is_extra(&q) || q.contains("help") || q.contains("uninstall");
     let score = |name: &str| {
         let n = name.to_lowercase();
-        if n == q { Some(0) } else if n.starts_with(&q) { Some(1) } else if n.contains(&q) { Some(2) } else { None }
+        let nw: Vec<&str> = n.split_whitespace().collect();
+        let initials: String = nw.iter().filter_map(|w| w.chars().next()).collect();
+        let slip = |a: &&str, b: &&str| a == b || (a.len() >= 5 && crate::text::edit_distance(a.as_bytes(), b.as_bytes()) == 1);
+        if n == q {
+            Some(0)
+        } else if n.starts_with(&q) {
+            Some(1)
+        } else if n.contains(&q) || (q.len() >= 3 && nw.len() >= 2 && initials == q) {
+            Some(2)
+        } else if !qw.is_empty() && qw.len() <= nw.len() && qw.iter().zip(&nw).all(|(a, b)| slip(a, b)) {
+            Some(3)
+        } else {
+            None
+        }
     };
     apps.iter()
+        .filter(|(n, _)| extra || !is_extra(n))
         .filter_map(|(n, id)| score(n).map(|s| (s, n.len(), n, id)))
         .min()
         .map(|(s, _, n, id)| (n.clone(), id.clone(), s == 0))
@@ -1257,15 +1289,34 @@ fn counters_by_program() -> Vec<Row> {
     rows
 }
 
-/// How busy the whole CPU is over about 0.7 s, and each program's share of it (percent of all cores), biggest first.
+/// One program (all its processes together) in a short look at what is running.
 #[cfg(windows)]
-fn cpu_by_program() -> (f64, Vec<(String, f64)>) {
+pub struct Hog {
+    /// "Chrome": for people.
+    pub name: String,
+    /// "chrome": the program's file name without .exe and in lower case, for telling known background work apart.
+    pub process: String,
+    /// Percent of all cores for CPU, bytes a second for I/O.
+    pub value: f64,
+}
+
+#[cfg(windows)]
+pub struct Busy {
+    pub cpu: f64,
+    pub top_cpu: Vec<Hog>,
+    /// Bytes each program read and wrote a second, as Process Explorer's I/O columns count them: files, but also pipes and network.
+    pub top_io: Vec<Hog>,
+}
+
+/// How busy the whole CPU is over about 0.7 s, and each program's share of it (percent of all cores) and of the I/O, biggest first.
+#[cfg(windows)]
+fn busy_by_program() -> Busy {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-    use windows::Win32::System::Threading::{GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::Threading::{GetProcessIoCounters, GetProcessTimes, GetSystemTimes, IO_COUNTERS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
-    // (idle time, all time, pid -> (exe, CPU time used)); Windows counts kernel time to include idle time
-    let sample = || -> (u64, u64, HashMap<u32, (String, u64)>) {
+    // (idle time, all time, pid -> (exe, CPU time used, bytes read and written)); Windows counts kernel time to include idle time
+    let sample = || -> (u64, u64, HashMap<u32, (String, u64, u64)>) {
         let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
         let _ = unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) };
         let mut procs = HashMap::new();
@@ -1280,7 +1331,9 @@ fn cpu_by_program() -> (f64, Vec<(String, f64)>) {
                         let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
                         if GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).is_ok() {
                             let n = pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len());
-                            procs.insert(pe.th32ProcessID, (String::from_utf16_lossy(&pe.szExeFile[..n]), ticks(k) + ticks(u)));
+                            let mut io = IO_COUNTERS::default();
+                            let _ = GetProcessIoCounters(h, &mut io);
+                            procs.insert(pe.th32ProcessID, (String::from_utf16_lossy(&pe.szExeFile[..n]), ticks(k) + ticks(u), io.ReadTransferCount + io.WriteTransferCount));
                         }
                         let _ = CloseHandle(h);
                     }
@@ -1292,26 +1345,33 @@ fn cpu_by_program() -> (f64, Vec<(String, f64)>) {
         (ticks(idle), ticks(kernel) + ticks(user), procs)
     };
     let (idle0, all0, before) = sample();
+    let started = std::time::Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(700));
     let (idle1, all1, after) = sample();
+    let seconds = started.elapsed().as_secs_f64().max(0.1);
     let all = all1.saturating_sub(all0).max(1) as f64;
     let busy = 100.0 * (1.0 - idle1.saturating_sub(idle0) as f64 / all);
-    let mut by: HashMap<String, (String, f64)> = HashMap::new();
+    let (mut cpu, mut io): (HashMap<String, Hog>, HashMap<String, Hog>) = (HashMap::new(), HashMap::new());
     let (me, mut mine) = (std::process::id(), 0.0);
-    for (pid, (exe, used)) in &after {
-        let Some((was, then)) = before.get(pid) else { continue }; // started during the sample: no fair share to measure
+    for (pid, (exe, used, bytes)) in &after {
+        let Some((was, then, bytes_then)) = before.get(pid) else { continue }; // started during the sample: no fair share to measure
         let share = 100.0 * used.saturating_sub(*then) as f64 / all;
         if *pid == me {
             mine = share; // measuring costs a little CPU: leave it out of the answer
         } else if was == exe {
-            by.entry(exe.to_lowercase()).or_insert_with(|| (friendly_name(exe), 0.0)).1 += share;
+            let key = exe.to_lowercase();
+            let hog = |value| Hog { name: friendly_name(exe), process: key.trim_end_matches(".exe").to_string(), value };
+            cpu.entry(key.clone()).or_insert_with(|| hog(0.0)).value += share;
+            io.entry(key.clone()).or_insert_with(|| hog(0.0)).value += bytes.saturating_sub(*bytes_then) as f64 / seconds;
         }
     }
-    let busy = busy - mine;
-    let mut top: Vec<(String, f64)> = by.into_values().filter(|(_, p)| *p >= 0.5).collect();
-    top.sort_by(|a, b| b.1.total_cmp(&a.1));
-    top.truncate(5);
-    (busy.clamp(0.0, 100.0), top)
+    let top = |by: HashMap<String, Hog>, least: f64| {
+        let mut v: Vec<Hog> = by.into_values().filter(|h| h.value >= least).collect();
+        v.sort_by(|a, b| b.value.total_cmp(&a.value));
+        v.truncate(5);
+        v
+    };
+    Busy { cpu: (busy - mine).clamp(0.0, 100.0), top_cpu: top(cpu, 0.5), top_io: top(io, 1_048_576.0) }
 }
 
 #[cfg(windows)]
@@ -1466,15 +1526,25 @@ fn system_info(what: What, drive: Option<&str>, count: Option<u32>, app: Option<
         }
         #[cfg(windows)]
         What::Slow => {
-            let sampler = std::thread::spawn(cpu_by_program); // takes about 0.7 s; the rest is read meanwhile
+            // the two that need a 0.7 s look run side by side; everything else is read meanwhile
+            let sampler = std::thread::spawn(busy_by_program);
+            let disk_busy = std::thread::spawn(crate::deep::disk_busy);
+            let startup = std::thread::spawn(crate::deep::startup_items);
             let m = memory()?;
             let mut top = memory_by_program();
             top.truncate(5);
             let disk = disk(None).ok();
-            let (cpu, top_cpu) = sampler.join().unwrap_or((0.0, vec![]));
+            let busy = sampler.join().unwrap_or(Busy { cpu: 0.0, top_cpu: vec![], top_io: vec![] });
+            let (disk_busy, startup) = (disk_busy.join().ok().flatten(), startup.join().unwrap_or_default());
+            let plan = crate::deep::power_plan();
             let data = json!({
-                "cpu_percent": cpu.round(),
-                "top_cpu": top_cpu.iter().map(|(n, p)| json!({"name": n, "percent": (p * 10.0).round() / 10.0})).collect::<Vec<_>>(),
+                "cpu_percent": busy.cpu.round(),
+                "top_cpu": busy.top_cpu.iter().map(|h| json!({"name": h.name, "process": h.process, "percent": (h.value * 10.0).round() / 10.0})).collect::<Vec<_>>(),
+                "disk_busy_percent": disk_busy.map(f64::round),
+                "top_io": busy.top_io.iter().map(|h| json!({"name": h.name, "process": h.process, "bytes_per_second": h.value.round()})).collect::<Vec<_>>(),
+                "startup": startup.iter().map(|s| json!({"name": s.name, "company": s.company, "microsoft": s.is_microsoft(), "all_users": s.all_users, "enabled": s.enabled})).collect::<Vec<_>>(),
+                "power_plan": plan.as_ref().map(|p| p.1.clone()), "power_plan_guid": plan.as_ref().map(|p| p.0.clone()),
+                "cpu_limit_percent": crate::deep::cpu_limit_percent().map(f64::round),
                 "memory_percent": text::pct(m.used, m.total), "used_bytes": m.used, "total_bytes": m.total,
                 "top": top.iter().map(|r| json!({"name": r.name, "process": r.process, "processes": r.processes, "bytes": r.bytes})).collect::<Vec<_>>(),
                 "disk_drive": disk.as_ref().map(|d| d.1.clone()), "disk_free_bytes": disk.as_ref().map(|d| d.2), "disk_total_bytes": disk.as_ref().map(|d| d.3),
@@ -1543,6 +1613,25 @@ mod tests {
         let fraction: DateTime = serde_json::from_str("\"2026-12-14T04:00:00.123456789\"").unwrap();
         assert_eq!(fraction.date(), t.date());
         assert!(serde_json::from_str::<DateTime>("\"14/12/2026 04:00\"").is_err());
+    }
+
+    #[test]
+    fn app_names_match_loosely_but_pick_the_program_not_its_help_file() {
+        let apps: Vec<(String, String)> = ["IDM Help", "Internet Download Manager", "Uninstall IDM", "TreeSize Free", "TreeSize Free (Administrator)", "TreeSize Free Help", "Notepad", "Microsoft Edge"]
+            .iter()
+            .map(|n| (n.to_string(), format!("id:{n}")))
+            .collect();
+        let name = |q: &str| best_app(&apps, q).map(|(n, _, exact)| (n, exact));
+        assert_eq!(name("internet download manager"), Some(("Internet Download Manager".into(), true)));
+        assert_eq!(name("internet download"), Some(("Internet Download Manager".into(), false)));
+        assert_eq!(name("idm"), Some(("Internet Download Manager".into(), false)), "the initials, and not IDM Help");
+        assert_eq!(name("internet downlaod manager").map(|x| x.0), Some("Internet Download Manager".into()), "one swapped pair of letters");
+        assert_eq!(name("treesize").map(|x| x.0), Some("TreeSize Free".into()), "not the Administrator entry or the help file");
+        assert_eq!(name("idm help").map(|x| x.0), Some("IDM Help".into()), "the help file when asked for");
+        assert_eq!(name("notpad").map(|x| x.0), Some("Notepad".into()), "a slip in a word of five letters or more");
+        assert_eq!(name("edgy"), None, "but not in a short one");
+        assert_eq!(name("pod bay doors"), None);
+        assert_eq!(name("  "), None);
     }
 
     fn at(s: &str) -> When {

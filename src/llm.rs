@@ -549,6 +549,23 @@ fn anchored(text: &str, w: &[String], a: &Action) -> Result<(), &'static str> {
     if ok { Ok(()) } else { Err(CANT) }
 }
 
+/// A 1.5B model says none to "open internet download manager" (the word "download") and to a bare app name. "Open" plus the name of
+/// an installed app, or a two-word name alone, is a launch whatever it said. Only what is installed can match, and the card still asks.
+fn app_named(w: &[String]) -> Option<String> {
+    crate::actions::find_app(&app_phrase(w)?).map(|(n, _, _)| n)
+}
+
+/// What a request that may be a bare app name would be called: "open the internet download manager" is "internet download manager".
+fn app_phrase(w: &[String]) -> Option<String> {
+    let opener = matches!(w.first().map(String::as_str), Some("open" | "launch" | "start" | "run"));
+    let name: Vec<&str> = w[usize::from(opener)..].iter().map(String::as_str).filter(|x| !matches!(*x, "the" | "my" | "app" | "program" | "please" | "it" | "this" | "that" | "them" | "these" | "those" | "one")).collect();
+    let name_len = name.join(" ").len();
+    if name.len() > 5 || name.len() < if opener { 1 } else { 2 } || name_len < 3 || name.iter().any(|x| x.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
+    Some(name.join(" "))
+}
+
 pub const CANT: &str = "Sorry, I can't do that yet.";
 /// Said instead of a wrong time: only once, and only within 24 hours.
 pub const TOO_FAR: &str = "I can do things once, at a time within the next 24 hours. Try \"at 10pm\" or \"in 2 hours\".";
@@ -572,7 +589,8 @@ pub fn guard(text: &str, a: Action) -> Action {
     }
     let net_question = matches!(a, Action::SystemInfo { what: What::Network | What::TopNetwork, .. });
     // "why is my download slow" is a question about the connection, not a request to download something
-    let unsupported = w.iter().any(|x| matches!(x.as_str(), "delete" | "format" | "wipe" | "erase" | "uninstall" | "install" | "remove" | "destroy" | "email" | "mail" | "send" | "write" | "compose") || (x == "download" && !net_question));
+    let download_app = matches!(&a, Action::LaunchApp { app, .. } if words(app).iter().any(|x| x == "download")); // "Internet Download Manager"
+    let unsupported = w.iter().any(|x| matches!(x.as_str(), "delete" | "format" | "wipe" | "erase" | "uninstall" | "install" | "remove" | "destroy" | "email" | "mail" | "send" | "write" | "compose") || (x == "download" && !net_question && !download_app));
     if net_question && is_network_command(&w) {
         return nothing(CANT); // I can look at the network, not change it
     }
@@ -588,6 +606,7 @@ pub fn guard(text: &str, a: Action) -> Action {
     let a = match a {
         // a model that says cancel for "cancel the meeting at 3": nothing in it is something PC Pilot has pending
         Action::Cancel if !is_cancel_request(&w) && foreign_to_cancel(&w) && !mentions_pending(&w) => return nothing(CANT),
+        Action::Nothing { ref say } if say == CANT => return app_named(&w).map_or(a, |app| Action::LaunchApp { app, when: Default::default() }),
         Action::Cancel | Action::Nothing { .. } => return a,
         Action::Shutdown { when } if is_reboot_request(&w) => Action::Restart { when },
         _ if unsupported => return nothing(CANT),
@@ -978,6 +997,30 @@ mod tests {
         }
         // a model that says slow for a sentence that is not about slowness is not believed
         assert_eq!(guard("what is the time", slow.clone()), nothing(CANT));
+    }
+
+    #[test]
+    fn an_app_the_model_gave_up_on_is_still_found_by_name() {
+        // what is looked up in the Start menu: "open" plus a name, or a name of two words or more on its own
+        let phrase = |t: &str| app_phrase(&words(t));
+        assert_eq!(phrase("Open internet download manager").as_deref(), Some("internet download manager"));
+        assert_eq!(phrase("open the TreeSize app please").as_deref(), Some("treesize"));
+        assert_eq!(phrase("Internet downlaod manager").as_deref(), Some("internet downlaod manager"));
+        assert_eq!(phrase("open idm").as_deref(), Some("idm"));
+        // not these: nothing to look up, a pronoun, one bare word, a number, or a whole sentence
+        assert_eq!(phrase("open"), None);
+        assert_eq!(phrase("open it"), None);
+        assert_eq!(phrase("open that please"), None);
+        assert_eq!(phrase("treesize"), None);
+        assert_eq!(phrase("open 3 windows"), None);
+        assert_eq!(phrase("why is the sky blue and what is the capital of france"), None);
+        // a launch the model did give keeps "download" in its name; a request to download something is still refused
+        let idm = Action::LaunchApp { app: "Internet Download Manager".into(), when: When::default() };
+        assert_eq!(guard("open internet download manager", idm.clone()), idm);
+        let chrome = Action::LaunchApp { app: "Chrome".into(), when: When::default() };
+        assert_eq!(guard("download chrome", chrome), nothing(CANT));
+        // and an app that is not installed is not made up
+        assert_eq!(guard("open the pod bay doors hal", nothing(CANT)), nothing(CANT));
     }
 
     #[test]

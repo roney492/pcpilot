@@ -88,7 +88,7 @@ Windows needs nothing installed: it is one exe. On Ubuntu the `.deb` needs a few
 | `shut down my PC at 4am`, `restart in 30 minutes`, `put the PC to sleep` | asks, then does it (a time within the next 24 hours) |
 | `open Spotify`, `close Spotify`, `open youtube.com` | starts an installed app, stops one (asks first, never Windows' own programs), opens a page |
 | `set volume to 40`, `cancel that` | sets the volume, cancels what is pending |
-| `why is my PC slow?` | checks the CPU, memory, disk space and last restart, and shows a coloured card: a bar for each, the program using most, and what to try first (Windows) |
+| `why is my PC slow?` | checks the CPU, memory, how hard the drive is working, free space, what starts with Windows, the power plan and the last restart, and shows a coloured card: a bar for each, the program behind it, and what to try first. It reads the kind of data Autoruns and Process Explorer show, and changes nothing (Windows) |
 | `why is my internet slow?`, `why won't my wifi connect?` | says where the problem is: Wi-Fi signal, the router, your provider, or Wi-Fi being off (Windows) |
 | `why did Chrome crash?`, `why did my PC restart by itself?` | reads the system's own crash records: when, how often, the stop code in plain words (on Ubuntu, from the journal and `/var/crash`) |
 | `what's using so much memory?`, `what's the C drive usage?`, `when was this PC started?` | answers with bars and numbers |

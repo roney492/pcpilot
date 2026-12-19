@@ -4,6 +4,8 @@
 mod actions;
 mod autostart;
 mod claude;
+#[cfg(windows)]
+mod deep;
 mod download;
 mod llm;
 #[cfg(windows)]

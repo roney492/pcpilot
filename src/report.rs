@@ -103,22 +103,52 @@ pub fn plain(r: &Report) -> String {
 
 // ---------- why is my PC slow ----------
 
-/// `d` is what `system_info(What::Slow)` measured: cpu_percent, top_cpu, memory_percent, top, disk_*, uptime_days, fast_startup.
+/// What Windows and sync programs do in the background, by program file name (lower case, no .exe). Said instead of "close it":
+/// it is routine, it passes, and closing it is not the fix.
+fn background_work(process: &str) -> Option<&'static str> {
+    Some(match process {
+        "msmpeng" | "mpcmdrun" => "Microsoft Defender is scanning files",
+        "tiworker" | "trustedinstaller" => "Windows is installing updates",
+        "musnotification" | "mousocoreworker" | "usoclient" | "wuauclt" => "Windows is checking for updates",
+        "searchindexer" | "searchprotocolhost" | "searchfilterhost" => "Windows Search is indexing files",
+        "compattelrunner" | "devicecensus" => "Windows is gathering usage data",
+        "onedrive" => "OneDrive is syncing files",
+        "dropbox" | "googledrivefs" => "files are syncing",
+        "mscorsvw" | "ngen" => ".NET is optimizing programs",
+        _ => return None,
+    })
+}
+
+/// The power plan GUID Windows calls "Power saver", which holds the CPU back to save battery.
+const POWER_SAVER: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
+const MB: f64 = 1_048_576.0;
+
+/// `d` is what `system_info(What::Slow)` measured: cpu_percent, top_cpu, memory_percent, top, disk_*, uptime_days, fast_startup,
+/// and what Autoruns and Process Explorer would show: top_io, disk_busy_percent, startup, power_plan, cpu_limit_percent.
 fn slow(d: &Value) -> Report {
     let mut f = Vec::new();
     let mut tips: Vec<String> = Vec::new();
     let named = |key: &str, field: &str| -> Vec<(String, f64)> {
         d[key].as_array().map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), x[field].as_f64()?))).collect()).unwrap_or_default()
     };
+    // (name, program file name, number)
+    let programs = |key: &str, field: &str| -> Vec<(String, String, f64)> {
+        d[key].as_array().map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), x["process"].as_str().unwrap_or("").to_string(), x[field].as_f64()?))).collect()).unwrap_or_default()
+    };
 
     if let Some(cpu) = num(d, "cpu_percent") {
-        let busy: Vec<(String, f64)> = named("top_cpu", "percent").into_iter().filter(|(_, p)| *p >= 5.0).take(3).collect();
+        let busy: Vec<(String, String, f64)> = programs("top_cpu", "percent").into_iter().filter(|x| x.2 >= 5.0).take(3).collect();
         let level = high(cpu, 60.0, 85.0);
-        let note = if busy.is_empty() { String::new() } else { format!("Mostly {}", list_words(&busy.iter().map(|(n, p)| format!("{n} {p:.0}%")).collect::<Vec<_>>())) };
+        let routine = busy.first().and_then(|b| background_work(&b.1));
+        let mut note = if busy.is_empty() { String::new() } else { format!("Mostly {}", list_words(&busy.iter().map(|(n, _, p)| format!("{n} {p:.0}%")).collect::<Vec<_>>())) };
+        if let Some(why) = routine {
+            note += &format!(". {why}, which is routine");
+        }
         if level != Level::Good {
-            tips.push(match busy.first() {
-                Some((n, _)) => format!("Close or restart {n}: it is the busiest program right now."),
-                None => "Open Task Manager (Ctrl+Shift+Esc) and sort by CPU to see what is busy.".into(),
+            tips.push(match (busy.first(), routine) {
+                (Some((n, ..)), Some(why)) => format!("{n} is Windows' own routine work ({why}). Leave the PC on and plugged in and it settles down once it finishes."),
+                (Some((n, ..)), None) => format!("Close or restart {n}: it is the busiest program right now."),
+                _ => "Open Task Manager (Ctrl+Shift+Esc) and sort by CPU to see what is busy.".into(),
             });
         }
         f.push(finding("CPU", format!("{cpu:.0}% busy"), level, Some(cpu / 100.0), note));
@@ -137,6 +167,33 @@ fn slow(d: &Value) -> Report {
         f.push(finding("Memory", format!("{pct:.0}% used"), level, Some(pct / 100.0), note));
     }
 
+    // how hard the drive is working, and who is working it (Process Explorer's I/O columns)
+    let io = programs("top_io", "bytes_per_second");
+    let busy = num(d, "disk_busy_percent");
+    if busy.is_some() || io.first().is_some_and(|t| t.2 >= 50.0 * MB) {
+        let (value, level, fraction) = match (busy, io.first()) {
+            (Some(b), _) => (format!("{b:.0}% busy"), high(b, 70.0, 90.0), b / 100.0),
+            (None, top) => {
+                let mb = top.map_or(0.0, |t| t.2) / MB;
+                (format!("{mb:.0} MB/s"), high(mb, 50.0, 150.0), mb / 200.0)
+            }
+        };
+        // a program is named only when the drive is really working hard, and only when it moves enough to matter
+        let blame = io.first().filter(|t| level != Level::Good && t.2 >= 5.0 * MB);
+        let note = blame.map_or(String::new(), |(n, p, b)| match background_work(p) {
+            Some(why) => format!("Mostly {n} ({:.0} MB/s): {why}", b / MB),
+            None => format!("Mostly {n}, reading and writing {:.0} MB/s", b / MB),
+        });
+        if level != Level::Good {
+            tips.push(match blame {
+                Some((n, p, _)) if background_work(p).is_some() => format!("{n} is Windows' own routine work. Leave the PC on and it speeds up once it finishes."),
+                Some((n, ..)) => format!("{n} is working the drive hardest: let it finish, or close it."),
+                None => "Close programs that are copying, downloading or scanning files, and let them finish.".into(),
+            });
+        }
+        f.push(finding("Disk activity", value, level, Some(fraction), note));
+    }
+
     if let (Some(free), Some(total)) = (num(d, "disk_free_bytes"), num(d, "disk_total_bytes"))
         && total > 0.0
     {
@@ -153,6 +210,48 @@ fn slow(d: &Value) -> Report {
         }
         let used = 100.0 - free / total * 100.0;
         f.push(finding(&format!("Disk space ({drive}:)"), format!("{} free", fmt_gb(free as u64, false)), level, Some(used / 100.0), format!("{used:.0}% full")));
+    }
+
+    // what starts with Windows (Autoruns): many programs that are not Windows' own slow the start and keep using memory
+    if let Some(items) = d["startup"].as_array() {
+        let on: Vec<&Value> = items.iter().filter(|x| x["enabled"].as_bool() != Some(false)).collect();
+        let others: Vec<&str> = on.iter().filter(|x| x["microsoft"].as_bool() != Some(true)).filter_map(|x| x["name"].as_str()).collect();
+        let level = high(others.len() as f64, 10.0, 20.0);
+        let note = match others.len() {
+            0 if on.is_empty() => "Nothing starts with Windows".to_string(),
+            0 => "Only Windows' own programs".to_string(),
+            n if n <= 3 => format!("Not from Microsoft: {}", list_words(&others.iter().map(|s| s.to_string()).collect::<Vec<_>>())),
+            n => format!("Not from Microsoft: {} and {} more", others[..3].join(", "), n - 3),
+        };
+        if level != Level::Good {
+            tips.push("Turn off the startup programs you do not need: Windows Settings, Apps, Startup (or the Startup tab in Task Manager). Fewer of them means a quicker start and more free memory.".into());
+        }
+        f.push(finding("Starts with Windows", plural(on.len() as u64, "program", "programs"), level, Some(others.len() as f64 / 25.0), note));
+    }
+
+    // a power plan, or heat, that holds the CPU back makes everything slow however little is running
+    if let Some(plan) = d["power_plan"].as_str() {
+        let limit = num(d, "cpu_limit_percent").filter(|l| *l < 90.0);
+        let saver = d["power_plan_guid"].as_str().is_some_and(|g| g.eq_ignore_ascii_case(POWER_SAVER));
+        let level = match limit {
+            Some(l) if l < 60.0 => Level::Bad,
+            Some(_) => Level::Watch,
+            None if saver => Level::Watch,
+            None => Level::Good,
+        };
+        let note = match (limit, saver) {
+            (Some(l), _) => format!("The CPU is held to {l:.0}% of its top speed"),
+            (None, true) => "Power saver slows the CPU to save battery".to_string(),
+            _ => String::new(),
+        };
+        if level != Level::Good {
+            tips.push(if saver {
+                "Switch the power plan to Balanced or High performance (Windows Settings, System, Power). Power saver slows the CPU on purpose.".into()
+            } else {
+                "The CPU is being held back. If it stays that way on Balanced or High performance, the PC may be too hot: clear dust from the vents and make sure it can breathe.".into()
+            });
+        }
+        f.push(finding("Power plan", plan, level, None, note));
     }
 
     if let Some(days) = num(d, "uptime_days") {
@@ -174,7 +273,7 @@ fn slow(d: &Value) -> Report {
 
     let level = f.iter().map(|x| x.level).max().unwrap_or(Level::Good);
     let headline = match f.iter().find(|x| x.level == level).filter(|_| level != Level::Good) {
-        None => "Your PC looks healthy right now: the CPU, memory, disk space and last restart are all in a good range.".to_string(),
+        None => "Your PC looks healthy right now: everything I checked is in a good range.".to_string(),
         Some(w) => {
             let lead = if level == Level::Bad { "Your PC is under strain." } else { "Nothing is badly overloaded, but one thing stands out." };
             let others: Vec<String> = f.iter().filter(|x| x.level != Level::Good && x.label != w.label).map(|x| x.label.clone()).collect();
@@ -326,6 +425,81 @@ mod tests {
         assert_eq!(find(&r, "Last").value, "25 days ago");
         assert!(find(&r, "Last").note.contains("Fast Startup"));
         assert!(r.headline.unwrap().contains("Also worth a look: CPU and Last restart."));
+    }
+
+    /// A calm PC with the Autoruns and Process Explorer readings added.
+    fn deep(extra: Value) -> Value {
+        let mut d = json!({"cpu_percent": 9.0, "memory_percent": 40.0, "disk_free_bytes": 300u64 << 30, "disk_total_bytes": 500u64 << 30, "disk_drive": "C", "uptime_days": 0.4,
+            "disk_busy_percent": 4.0, "top_io": [], "startup": [], "power_plan": "Balanced", "power_plan_guid": "381b4222-f694-41f0-9685-ff5bb260df2e", "cpu_limit_percent": 100.0});
+        for (k, v) in extra.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        d
+    }
+
+    #[test]
+    fn a_busy_drive_names_who_is_working_it_and_calls_windows_routine_work_routine() {
+        let calm = build(What::Slow, &deep(json!({}))).unwrap();
+        assert_eq!(calm.level, Level::Good);
+        assert_eq!(find(&calm, "Disk activity").value, "4% busy");
+        assert!(find(&calm, "Disk activity").note.is_empty(), "no one is blamed for a quiet drive");
+
+        let io = |name: &str, process: &str, mb: f64| json!({"name": name, "process": process, "bytes_per_second": mb * MB});
+        let r = build(What::Slow, &deep(json!({"disk_busy_percent": 96.0, "top_io": [io("Chrome", "chrome", 40.0), io("Spotify", "spotify", 2.0)]}))).unwrap();
+        let row = find(&r, "Disk activity");
+        assert_eq!((row.level, row.value.as_str(), row.note.as_str()), (Level::Bad, "96% busy", "Mostly Chrome, reading and writing 40 MB/s"));
+        assert!(r.tips.iter().any(|t| t.contains("Chrome is working the drive hardest")), "{:?}", r.tips);
+
+        let scan = build(What::Slow, &deep(json!({"disk_busy_percent": 80.0, "top_io": [io("MsMpEng", "msmpeng", 90.0)]}))).unwrap();
+        assert_eq!(find(&scan, "Disk activity").note, "Mostly MsMpEng (90 MB/s): Microsoft Defender is scanning files");
+        assert!(scan.tips.iter().any(|t| t.contains("routine work") && !t.contains("close it")), "{:?}", scan.tips);
+
+        // without the counter, a program moving a lot of data is still shown, one moving little is not
+        let no_counter = |mb: f64| build(What::Slow, &deep(json!({"disk_busy_percent": null, "top_io": [io("Backup", "backup", mb)]}))).unwrap();
+        assert_eq!(find(&no_counter(120.0), "Disk activity").level, Level::Watch);
+        assert!(no_counter(8.0).findings.iter().all(|f| f.label != "Disk activity"));
+    }
+
+    #[test]
+    fn a_busy_cpu_is_not_blamed_on_windows_routine_work() {
+        let d = deep(json!({"cpu_percent": 90.0, "top_cpu": [{"name": "MsMpEng", "process": "msmpeng", "percent": 55.0}, {"name": "Chrome", "process": "chrome", "percent": 12.0}]}));
+        let r = build(What::Slow, &d).unwrap();
+        assert_eq!(find(&r, "CPU").note, "Mostly MsMpEng 55% and Chrome 12%. Microsoft Defender is scanning files, which is routine");
+        assert!(r.tips[0].starts_with("MsMpEng is Windows' own routine work"), "{:?}", r.tips);
+        assert!(!r.tips[0].contains("Close or restart"), "closing Defender is not the answer");
+    }
+
+    #[test]
+    fn what_starts_with_windows_is_counted_and_named_without_blaming_microsoft() {
+        let item = |name: &str, microsoft: bool, enabled: bool| json!({"name": name, "company": null, "microsoft": microsoft, "all_users": false, "enabled": enabled});
+        let none = build(What::Slow, &deep(json!({"startup": []}))).unwrap();
+        assert_eq!((find(&none, "Starts with").value.as_str(), find(&none, "Starts with").note.as_str()), ("0 programs", "Nothing starts with Windows"));
+
+        let few = build(What::Slow, &deep(json!({"startup": [item("OneDrive", true, true), item("Spotify", false, true), item("Discord", false, true), item("Steam", false, false)]}))).unwrap();
+        let row = find(&few, "Starts with");
+        assert_eq!((row.value.as_str(), row.level, row.note.as_str()), ("3 programs", Level::Good, "Not from Microsoft: Spotify and Discord"), "a switched-off entry does not count");
+
+        let names: Vec<Value> = (1..=12).map(|i| item(&format!("App{i}"), false, true)).collect();
+        let many = build(What::Slow, &deep(json!({"startup": names}))).unwrap();
+        let row = find(&many, "Starts with");
+        assert_eq!((row.level, row.value.as_str(), row.note.as_str()), (Level::Watch, "12 programs", "Not from Microsoft: App1, App2, App3 and 9 more"));
+        assert!(many.tips.iter().any(|t| t.contains("Startup")), "{:?}", many.tips);
+        let heaps: Vec<Value> = (1..=22).map(|i| item(&format!("App{i}"), false, true)).collect();
+        assert_eq!(find(&build(What::Slow, &deep(json!({"startup": heaps}))).unwrap(), "Starts with").level, Level::Bad);
+    }
+
+    #[test]
+    fn a_power_plan_that_holds_the_cpu_back_is_flagged() {
+        assert_eq!(find(&build(What::Slow, &deep(json!({}))).unwrap(), "Power plan").level, Level::Good);
+        let saver = build(What::Slow, &deep(json!({"power_plan": "Power saver", "power_plan_guid": "A1841308-3541-4FAB-BC81-F71556F20B4A"}))).unwrap();
+        assert_eq!((find(&saver, "Power plan").level, find(&saver, "Power plan").note.as_str()), (Level::Watch, "Power saver slows the CPU to save battery"));
+        assert!(saver.tips.iter().any(|t| t.contains("Switch the power plan")), "{:?}", saver.tips);
+        let hot = build(What::Slow, &deep(json!({"cpu_limit_percent": 45.0}))).unwrap();
+        assert_eq!((find(&hot, "Power plan").level, find(&hot, "Power plan").note.as_str()), (Level::Bad, "The CPU is held to 45% of its top speed"));
+        assert!(hot.tips.iter().any(|t| t.contains("too hot")), "{:?}", hot.tips);
+        // a limit near the top is normal; and with no readings there is no row at all
+        assert_eq!(find(&build(What::Slow, &deep(json!({"cpu_limit_percent": 95.0}))).unwrap(), "Power plan").level, Level::Good);
+        assert!(build(What::Slow, &json!({"cpu_percent": 9.0})).unwrap().findings.iter().all(|f| !["Power plan", "Starts with Windows", "Disk activity"].contains(&f.label.as_str())));
     }
 
     #[test]
